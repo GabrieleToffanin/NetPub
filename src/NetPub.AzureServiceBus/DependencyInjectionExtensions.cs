@@ -26,6 +26,7 @@ public static class DependencyInjectionExtensions
             
             services.AddSingleton(configuration);
             services.AddSingleton<IPublisher, AzureServiceBusPublisher>();
+            services.AddHostedService<AzureServiceBusTopologyInitializer>();
             
             return services;
         }
