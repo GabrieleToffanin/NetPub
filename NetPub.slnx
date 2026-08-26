@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="NetPub.AzureServiceBus.Tests/NetPub.AzureServiceBus.Tests.csproj" />
+  <Project Path="NetPub.AzureServiceBus/NetPub.AzureServiceBus.csproj" />
+  <Project Path="NetPub.Contracts/NetPub.Contracts.csproj" />
+  <Project Path="NetPub/NetPub.csproj" />
+</Solution>
