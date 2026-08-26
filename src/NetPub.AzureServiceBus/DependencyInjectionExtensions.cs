@@ -1,8 +1,10 @@
 ﻿using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NetPub.AzureServiceBus.Configuration;
 using NetPub.AzureServiceBus.Publishing;
+using NetPub.AzureServiceBus.Subscribing;
 
 namespace NetPub.AzureServiceBus;
 
@@ -27,6 +29,18 @@ public static class DependencyInjectionExtensions
             services.AddSingleton(configuration);
             services.AddSingleton<IPublisher, AzureServiceBusPublisher>();
             services.AddHostedService<AzureServiceBusTopologyInitializer>();
+            services.AddSingleton<AzureServiceBusMessageDispatcher>();
+            services.AddSingleton<IMessageDispatcher>(serviceProvider =>
+                serviceProvider.GetRequiredService<AzureServiceBusMessageDispatcher>());
+            services.AddSingleton<IHostedService>(serviceProvider =>
+                serviceProvider.GetRequiredService<AzureServiceBusMessageDispatcher>());
+
+            foreach (var subscriberConfiguration in configuration.SubscriberConfigurations)
+            {
+                services.AddScoped(
+                    subscriberConfiguration.ServiceType,
+                    subscriberConfiguration.ImplementationType);
+            }
             
             return services;
         }

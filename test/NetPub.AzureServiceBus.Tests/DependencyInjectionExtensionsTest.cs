@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NetPub.AzureServiceBus.Configuration;
 using NetPub.AzureServiceBus.Publishing;
+using NetPub.AzureServiceBus.Subscribing;
 using NetPub.AzureServiceBus.Tests.Stubs;
 
 namespace NetPub.AzureServiceBus.Tests;
@@ -30,6 +31,7 @@ public class DependencyInjectionExtensionsTest
                     options.MaxDeliveryCount = 5;
                     options.RequiresDuplicateDetection = true;
                 });
+                builder.AddSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
             });
 
         // Assert
@@ -44,7 +46,25 @@ public class DependencyInjectionExtensionsTest
         Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IPublisher));
         Assert.Contains(
             services,
+            descriptor => descriptor.ServiceType == typeof(ISubscriber<SampleMessage, SamplePayload>) &&
+                          descriptor.ImplementationType == typeof(SampleSubscriber));
+        Assert.Contains(
+            services,
             descriptor => descriptor.ServiceType == typeof(IHostedService) &&
                           descriptor.ImplementationType == typeof(AzureServiceBusTopologyInitializer));
+        Assert.Contains(
+            services,
+            descriptor => descriptor.ServiceType == typeof(AzureServiceBusMessageDispatcher) &&
+                          descriptor.Lifetime == ServiceLifetime.Singleton);
+        Assert.Contains(
+            services,
+            descriptor => descriptor.ServiceType == typeof(IMessageDispatcher) &&
+                          descriptor.Lifetime == ServiceLifetime.Singleton &&
+                          descriptor.ImplementationFactory is not null);
+        Assert.Contains(
+            services,
+            descriptor => descriptor.ServiceType == typeof(IHostedService) &&
+                          descriptor.Lifetime == ServiceLifetime.Singleton &&
+                          descriptor.ImplementationFactory is not null);
     }
 }
