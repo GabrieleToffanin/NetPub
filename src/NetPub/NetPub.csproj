@@ -5,6 +5,12 @@
         <LangVersion>latest</LangVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
+        <PackageId>NetPub</PackageId>
     </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\NetPub.AzureServiceBus\NetPub.AzureServiceBus.csproj" />
+        <ProjectReference Include="..\NetPub.Contracts\NetPub.Contracts.csproj" />
+    </ItemGroup>
 
 </Project>

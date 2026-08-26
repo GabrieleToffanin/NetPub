@@ -1,0 +1,95 @@
+name: Publish NuGet packages
+
+on:
+  # A merged PR also creates a push on master, so this avoids publishing twice.
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      version:
+        description: NuGet package version (for example, 0.1.0)
+        required: true
+        default: 0.1.0
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  DOTNET_VERSION: 10.0.x
+  ENTRY_POINT_PROJECT: src/NetPub/NetPub.csproj
+  NUGET_SOURCE: https://api.nuget.org/v3/index.json
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore NetPub.slnx
+
+      - name: Build
+        run: dotnet build NetPub.slnx --configuration Release --no-restore
+
+      - name: Test
+        run: dotnet test NetPub.slnx --configuration Release --no-build --no-restore
+
+      - name: Pack
+        env:
+          PACKAGE_VERSION: ${{ inputs.version || format('0.0.0-ci.{0}', github.run_number) }}
+        run: |
+          rm -rf artifacts
+          mkdir -p artifacts
+
+          dotnet pack src/NetPub.Contracts/NetPub.Contracts.csproj \
+            --configuration Release \
+            --no-build \
+            --output artifacts \
+            /p:PackageVersion="$PACKAGE_VERSION"
+
+          dotnet pack src/NetPub.AzureServiceBus/NetPub.AzureServiceBus.csproj \
+            --configuration Release \
+            --no-build \
+            --output artifacts \
+            /p:PackageVersion="$PACKAGE_VERSION"
+
+          dotnet pack "$ENTRY_POINT_PROJECT" \
+            --configuration Release \
+            --no-build \
+            --output artifacts \
+            /p:PackageVersion="$PACKAGE_VERSION"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages-${{ inputs.version || format('0.0.0-ci.{0}', github.run_number) }}
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+      - name: NuGet login
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Publish to NuGet.org
+        run: |
+          for package in \
+            artifacts/NetPub.Contracts.*.nupkg \
+            artifacts/NetPub.AzureServiceBus.*.nupkg \
+            artifacts/NetPub.[0-9]*.nupkg; do
+            dotnet nuget push "$package" \
+              --source "$NUGET_SOURCE" \
+              --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" \
+              --skip-duplicate
+          done
