@@ -38,6 +38,13 @@ public sealed class AzureServiceBusMessageDispatcher(
 
             processor.ProcessMessageAsync += args =>
                 ProcessMessageAsync(registration, args);
+            
+            processor.ProcessErrorAsync += args =>
+            {
+                // Log the error or handle it as needed
+                Console.WriteLine($"Error processing message: {args.Exception}");
+                return Task.CompletedTask;
+            };
 
             _processors.Add(processor);
         }
