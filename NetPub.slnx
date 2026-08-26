@@ -1,6 +1,10 @@
 <Solution>
-  <Project Path="NetPub.AzureServiceBus.Tests/NetPub.AzureServiceBus.Tests.csproj" />
-  <Project Path="NetPub.AzureServiceBus/NetPub.AzureServiceBus.csproj" />
-  <Project Path="NetPub.Contracts/NetPub.Contracts.csproj" />
-  <Project Path="NetPub/NetPub.csproj" />
+  <Folder Name="/test/">
+    <Project Path="test/NetPub.AzureServiceBus.Tests/NetPub.AzureServiceBus.Tests.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/NetPub.AzureServiceBus/NetPub.AzureServiceBus.csproj" />
+    <Project Path="src/NetPub.Contracts/NetPub.Contracts.csproj" />
+    <Project Path="src/NetPub/NetPub.csproj" />
+  </Folder>
 </Solution>

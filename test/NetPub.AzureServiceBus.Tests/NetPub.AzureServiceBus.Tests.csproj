@@ -20,7 +20,7 @@
     </ItemGroup>
 
     <ItemGroup>
-      <ProjectReference Include="..\NetPub.AzureServiceBus\NetPub.AzureServiceBus.csproj" />
+      <ProjectReference Include="..\..\src\NetPub.AzureServiceBus\NetPub.AzureServiceBus.csproj" />
     </ItemGroup>
 
 </Project>
