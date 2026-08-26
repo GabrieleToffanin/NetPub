@@ -14,10 +14,20 @@ public static class DependencyInjectionExtensions
     {
         public IServiceCollection AddAzureServiceBus(
             string connectionString,
+            Action<AzureServiceBusConfigurationBuilder> configure) =>
+            services.AddAzureServiceBus(connectionString, connectionString, configure);
+
+        public IServiceCollection AddAzureServiceBus(
+            string serviceBusConnectionString,
+            string administrationConnectionString,
             Action<AzureServiceBusConfigurationBuilder> configure)
         {
-            services.AddSingleton(new ServiceBusAdministrationClient(connectionString));
-            services.AddSingleton(new ServiceBusClient(connectionString));
+            ArgumentNullException.ThrowIfNull(serviceBusConnectionString);
+            ArgumentNullException.ThrowIfNull(administrationConnectionString);
+            ArgumentNullException.ThrowIfNull(configure);
+
+            services.AddSingleton(new ServiceBusAdministrationClient(administrationConnectionString));
+            services.AddSingleton(new ServiceBusClient(serviceBusConnectionString));
 
             var azureServiceBusConfigurationBuilder =
                 new AzureServiceBusConfigurationBuilder();
