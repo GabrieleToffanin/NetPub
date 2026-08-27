@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: 10.0.x
+  UNIT_TEST_PROJECT: test/NetPub.AzureServiceBus.Tests/NetPub.AzureServiceBus.Tests.csproj
+  INTEGRATION_TEST_PROJECT: test/NetPub.AzureServiceBus.IntegrationTests/NetPub.AzureServiceBus.IntegrationTests.csproj
+
+jobs:
+  build-and-test:
+    # The integration suite starts the Azure Service Bus emulator and SQL Server through
+    # Testcontainers, so the runner must expose a Docker daemon.
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore NetPub.slnx
+
+      - name: Build
+        run: dotnet build NetPub.slnx --configuration Release --no-restore
+
+      - name: Unit tests
+        run: >
+          dotnet test "$UNIT_TEST_PROJECT"
+          --configuration Release
+          --no-build
+          --no-restore
+
+      - name: Integration tests
+        run: >
+          dotnet test "$INTEGRATION_TEST_PROJECT"
+          --configuration Release
+          --no-build
+          --no-restore

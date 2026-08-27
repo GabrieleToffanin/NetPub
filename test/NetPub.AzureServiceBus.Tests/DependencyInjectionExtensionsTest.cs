@@ -31,7 +31,7 @@ public class DependencyInjectionExtensionsTest
                     options.MaxDeliveryCount = 5;
                     options.RequiresDuplicateDetection = true;
                 });
-                builder.AddSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
+                builder.AddQueueSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
             });
 
         // Assert

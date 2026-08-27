@@ -22,19 +22,84 @@ public sealed class AzureServiceBusTopologyInitializer(
         {
             return;
         }
-        
+
+        await EnsureQueuesExistAsync(cancellationToken);
+        await EnsureTopicsExistAsync(cancellationToken);
+        await EnsureSubscriptionsExistAsync(cancellationToken);
+
+        _isInitialized = true;
+    }
+
+    private async Task EnsureQueuesExistAsync(CancellationToken cancellationToken)
+    {
         foreach (var queueConfiguration in configuration.QueueConfigurations)
         {
-            if (!await serviceBusAdministrationClient.QueueExistsAsync(
-                    queueConfiguration.Name,
-                    cancellationToken))
-            {
-                await serviceBusAdministrationClient.CreateQueueAsync(
-                    queueConfiguration,
-                    cancellationToken);
-            }
+            await EnsureQueueExistsAsync(queueConfiguration, cancellationToken);
         }
-        
-        _isInitialized = true;
+    }
+
+    private async Task EnsureTopicsExistAsync(CancellationToken cancellationToken)
+    {
+        foreach (var topicConfiguration in configuration.TopicConfigurations)
+        {
+            await EnsureTopicExistsAsync(topicConfiguration, cancellationToken);
+        }
+    }
+
+    private async Task EnsureSubscriptionsExistAsync(CancellationToken cancellationToken)
+    {
+        foreach (var subscriptionConfiguration in configuration.SubscriptionConfigurations)
+        {
+            await EnsureSubscriptionExistsAsync(subscriptionConfiguration, cancellationToken);
+        }
+    }
+
+    private async Task EnsureQueueExistsAsync(
+        CreateQueueOptions queueConfiguration,
+        CancellationToken cancellationToken)
+    {
+        if (await serviceBusAdministrationClient.QueueExistsAsync(
+                queueConfiguration.Name,
+                cancellationToken))
+        {
+            return;
+        }
+
+        await serviceBusAdministrationClient.CreateQueueAsync(
+            queueConfiguration,
+            cancellationToken);
+    }
+
+    private async Task EnsureTopicExistsAsync(
+        CreateTopicOptions topicConfiguration,
+        CancellationToken cancellationToken)
+    {
+        if (await serviceBusAdministrationClient.TopicExistsAsync(
+                topicConfiguration.Name,
+                cancellationToken))
+        {
+            return;
+        }
+
+        await serviceBusAdministrationClient.CreateTopicAsync(
+            topicConfiguration,
+            cancellationToken);
+    }
+
+    private async Task EnsureSubscriptionExistsAsync(
+        CreateSubscriptionOptions subscriptionConfiguration,
+        CancellationToken cancellationToken)
+    {
+        if (await serviceBusAdministrationClient.SubscriptionExistsAsync(
+                subscriptionConfiguration.TopicName,
+                subscriptionConfiguration.SubscriptionName,
+                cancellationToken))
+        {
+            return;
+        }
+
+        await serviceBusAdministrationClient.CreateSubscriptionAsync(
+            subscriptionConfiguration,
+            cancellationToken);
     }
 }

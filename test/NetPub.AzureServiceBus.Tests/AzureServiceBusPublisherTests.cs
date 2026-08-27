@@ -22,7 +22,8 @@ public sealed class AzureServiceBusPublisherTests
             "test",
             new SamplePayload { Content = "payload" });
 
-        await publisher.PublishAsync<SampleMessage, SamplePayload>(message);
+        IPublisher inferredPublisher = publisher;
+        await inferredPublisher.PublishAsync(message);
 
         Assert.NotNull(client.Sender);
         Assert.Equal("sample-queue", client.Sender.QueueName);
@@ -43,6 +44,26 @@ public sealed class AzureServiceBusPublisherTests
             cancellationToken);
 
         Assert.Equal(cancellationToken, client.Sender!.CancellationToken);
+    }
+
+    [Fact]
+    public async Task PublishAsync_ShouldUseTopicAssociatedWithMessageType()
+    {
+        var configuration = CreateTopicConfiguration();
+        await using var client = new RecordingServiceBusClient();
+        var publisher = new AzureServiceBusPublisher(client, configuration);
+        var message = new SampleMessage(
+            "message-id",
+            "test",
+            new SamplePayload { Content = "payload" });
+
+        IPublisher inferredPublisher = publisher;
+        await inferredPublisher.PublishAsync(message);
+
+        Assert.NotNull(client.Sender);
+        Assert.Equal("sample-topic", client.Sender.TopicName);
+        Assert.Equal(JsonSerializer.Serialize(message), client.Sender.SentMessage!.Body.ToString());
+        Assert.True(client.Sender.Disposed);
     }
 
     [Fact]
@@ -89,6 +110,24 @@ public sealed class AzureServiceBusPublisherTests
             ?? throw new InvalidOperationException("The Service Bus configuration was not registered.");
     }
 
+    private static AzureServiceBusConfiguration CreateTopicConfiguration()
+    {
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        services.AddAzureServiceBus(
+            ConnectionString,
+            builder =>
+            {
+                builder.AddTopic<SampleMessage, SamplePayload>(
+                    options => options.Name = "sample-topic");
+                builder.AddTopicSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
+            });
+
+        return services
+            .Single(descriptor => descriptor.ServiceType == typeof(AzureServiceBusConfiguration))
+            .ImplementationInstance as AzureServiceBusConfiguration
+            ?? throw new InvalidOperationException("The Service Bus configuration was not registered.");
+    }
+
     private sealed class RecordingServiceBusClient : ServiceBusClient
     {
         public RecordingServiceBusClient() : base(ConnectionString)
@@ -110,6 +149,8 @@ public sealed class AzureServiceBusPublisherTests
         : ServiceBusSender(client, queueName)
     {
         public string QueueName { get; } = queueName;
+
+        public string TopicName => QueueName;
 
         public ServiceBusMessage? SentMessage { get; private set; }
 

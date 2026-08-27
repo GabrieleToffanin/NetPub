@@ -10,4 +10,7 @@
 public record Message<T>(
     string Id,
     string Source,
-    T Payload);
+    T Payload) : IMessage
+{
+    public static Type GetPayloadType() => typeof(T);
+}

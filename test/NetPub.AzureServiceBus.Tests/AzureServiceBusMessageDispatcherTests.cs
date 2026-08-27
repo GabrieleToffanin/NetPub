@@ -117,10 +117,10 @@ public sealed class AzureServiceBusMessageDispatcherTests
             builder =>
             {
                 builder.AddQueue<SampleMessage, SamplePayload>(options => options.Name = "sample-queue");
-                builder.AddSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
-                builder.AddSubscriber<SampleMessage, SamplePayload, AlternateSampleSubscriber>();
+                builder.AddQueueSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
+                builder.AddQueueSubscriber<SampleMessage, SamplePayload, AlternateSampleSubscriber>();
                 builder.AddQueue<SecondMessage, SecondPayload>(options => options.Name = "second-queue");
-                builder.AddSubscriber<SecondMessage, SecondPayload, SecondSubscriber>();
+                builder.AddQueueSubscriber<SecondMessage, SecondPayload, SecondSubscriber>();
             });
 
         var configuration = services
@@ -155,6 +155,95 @@ public sealed class AzureServiceBusMessageDispatcherTests
     }
 
     [Fact]
+    public async Task StartAsync_ShouldConfigureTopicProcessorParallelism()
+    {
+        var services = new ServiceCollection();
+        services.AddAzureServiceBus(
+            ConnectionString,
+            builder =>
+            {
+                builder.AddTopic<SampleMessage, SamplePayload>(
+                    options => options.Name = "sample-topic");
+                builder.AddTopicSubscriber<SampleMessage, SamplePayload, SampleSubscriber>(3);
+            });
+
+        var configuration = services
+            .Single(descriptor => descriptor.ServiceType == typeof(AzureServiceBusConfiguration))
+            .ImplementationInstance as AzureServiceBusConfiguration;
+        Assert.NotNull(configuration);
+
+        await using var client = new RecordingServiceBusClient();
+        var dispatcher = new AzureServiceBusMessageDispatcher(
+            client,
+            configuration,
+            new TestScopeFactory());
+
+        await dispatcher.StartAsync(CancellationToken.None);
+
+        var processor = Assert.Single(client.Processors);
+        Assert.Equal("sample-topic", processor.TopicName);
+        Assert.Equal("SampleMessage", processor.SubscriptionName);
+        Assert.Equal(3, processor.MaxConcurrentCalls);
+        Assert.True(processor.Started);
+        Assert.False(processor.AutoCompleteMessages);
+
+        await dispatcher.StopAsync(CancellationToken.None);
+
+        Assert.All(client.Processors, processor =>
+        {
+            Assert.True(processor.Stopped);
+            Assert.True(processor.Closed);
+        });
+    }
+
+    [Fact]
+    public async Task TopicProcessorCallback_ShouldDispatchToAllSubscribersOnTheTopic()
+    {
+        var services = new ServiceCollection();
+        services.AddAzureServiceBus(
+            ConnectionString,
+            builder =>
+            {
+                builder.AddTopic<SampleMessage, SamplePayload>(
+                    options => options.Name = "sample-topic");
+                builder.AddTopicSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
+                builder.AddTopicSubscriber<SampleMessage, SamplePayload, AlternateSampleSubscriber>();
+            });
+
+        var configuration = services
+            .Single(descriptor => descriptor.ServiceType == typeof(AzureServiceBusConfiguration))
+            .ImplementationInstance as AzureServiceBusConfiguration;
+        Assert.NotNull(configuration);
+
+        var firstSubscriber = new RecordingSubscriber();
+        var secondSubscriber = new AlternateRecordingSubscriber();
+        await using var client = new RecordingServiceBusClient();
+        var dispatcher = new AzureServiceBusMessageDispatcher(
+            client,
+            configuration,
+            new TestScopeFactory(firstSubscriber, secondSubscriber));
+
+        await dispatcher.StartAsync(CancellationToken.None);
+
+        var receivedMessage = new SampleMessage(
+            "message-id",
+            "test",
+            new SamplePayload { Content = "payload" });
+        var args = new TrackingProcessMessageEventArgs(
+            CreateMessage(receivedMessage),
+            CancellationToken.None);
+
+        await client.Processors.Single().RaiseMessageAsync(args);
+
+        Assert.Equal(receivedMessage, firstSubscriber.ReceivedMessage);
+        Assert.Equal(receivedMessage, secondSubscriber.ReceivedMessage);
+        Assert.Equal(1, args.CompleteCalls);
+        Assert.Equal(0, args.AbandonCalls);
+
+        await dispatcher.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
     public async Task ProcessorCallback_ShouldCompleteMessageAfterSuccessfulDispatch()
     {
         var services = new ServiceCollection();
@@ -163,7 +252,7 @@ public sealed class AzureServiceBusMessageDispatcherTests
             builder =>
             {
                 builder.AddQueue<SampleMessage, SamplePayload>(options => options.Name = "sample-queue");
-                builder.AddSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
+                builder.AddQueueSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
             });
 
         var configuration = services
@@ -206,7 +295,7 @@ public sealed class AzureServiceBusMessageDispatcherTests
             builder =>
             {
                 builder.AddQueue<SampleMessage, SamplePayload>(options => options.Name = "sample-queue");
-                builder.AddSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
+                builder.AddQueueSubscriber<SampleMessage, SamplePayload, SampleSubscriber>();
             });
 
         var configuration = services
@@ -258,6 +347,20 @@ public sealed class AzureServiceBusMessageDispatcherTests
         {
             ReceivedMessage = message;
             ReceivedCancellationToken = cancellationToken;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class AlternateRecordingSubscriber
+        : ISubscriber<SampleMessage, SamplePayload>
+    {
+        public SampleMessage? ReceivedMessage { get; private set; }
+
+        public ValueTask HandleAsync(
+            SampleMessage message,
+            CancellationToken cancellationToken = default)
+        {
+            ReceivedMessage = message;
             return ValueTask.CompletedTask;
         }
     }
@@ -323,15 +426,49 @@ public sealed class AzureServiceBusMessageDispatcherTests
             Processors.Add(processor);
             return processor;
         }
+
+        public override ServiceBusProcessor CreateProcessor(
+            string topicName,
+            string subscriptionName,
+            ServiceBusProcessorOptions? options)
+        {
+            var processor = new RecordingServiceBusProcessor(
+                this,
+                topicName,
+                subscriptionName,
+                options ?? new ServiceBusProcessorOptions());
+            Processors.Add(processor);
+            return processor;
+        }
     }
 
-    private sealed class RecordingServiceBusProcessor(
-        ServiceBusClient client,
-        string queueName,
-        ServiceBusProcessorOptions options)
-        : ServiceBusProcessor(client, queueName, options)
+    private sealed class RecordingServiceBusProcessor : ServiceBusProcessor
     {
-        public string QueueName { get; } = queueName;
+        public RecordingServiceBusProcessor(
+            ServiceBusClient client,
+            string queueName,
+            ServiceBusProcessorOptions options)
+            : base(client, queueName, options)
+        {
+            QueueName = queueName;
+        }
+
+        public RecordingServiceBusProcessor(
+            ServiceBusClient client,
+            string topicName,
+            string subscriptionName,
+            ServiceBusProcessorOptions options)
+            : base(client, topicName, subscriptionName, options)
+        {
+            TopicName = topicName;
+            SubscriptionName = subscriptionName;
+        }
+
+        public string? QueueName { get; }
+
+        public string? TopicName { get; }
+
+        public string? SubscriptionName { get; }
 
         public bool Started { get; private set; }
 

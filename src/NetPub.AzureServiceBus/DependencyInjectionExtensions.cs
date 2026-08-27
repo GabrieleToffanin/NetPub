@@ -48,8 +48,8 @@ public static class DependencyInjectionExtensions
             foreach (var subscriberConfiguration in configuration.SubscriberConfigurations)
             {
                 services.AddScoped(
-                    subscriberConfiguration.ServiceType,
-                    subscriberConfiguration.ImplementationType);
+                    subscriberConfiguration.GetServiceType(),
+                    subscriberConfiguration.GetImplementationType());
             }
             
             return services;
