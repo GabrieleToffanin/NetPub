@@ -2,6 +2,8 @@ using Microsoft.Extensions.DependencyInjection;
 using NetPub.AzureServiceBus.IntegrationTests.Infrastructure;
 using NetPub.AzureServiceBus.IntegrationTests.Messaging;
 using NetPub.AzureServiceBus.Subscribing;
+using NetPub.Contracts.Shared;
+using NetPub.InMemory.Subscribing;
 
 namespace NetPub.AzureServiceBus.IntegrationTests;
 
@@ -20,6 +22,13 @@ public sealed class GeneratedRegistrationTests(NetPubEmulatorFixture fixture)
                 .CreateScope()
                 .ServiceProvider
                 .GetRequiredService<ISubscriber<OrderCreatedMessage, OrderCreatedPayload>>());
+        Assert.IsAssignableFrom<
+            IInMemorySubscriber<InventoryChangedMessage, InventoryChangedPayload>>(
+            fixture.Services
+                .CreateScope()
+                .ServiceProvider
+                .GetRequiredService<
+                    IInMemorySubscriber<InventoryChangedMessage, InventoryChangedPayload>>());
     }
 
     [Fact]
@@ -32,6 +41,10 @@ public sealed class GeneratedRegistrationTests(NetPubEmulatorFixture fixture)
         Assert.Equal(typeof(CustomerRegisteredMessage), CustomerAuditSubscriber.GetMessageType());
         Assert.Equal(SubscriberTransport.Topic, CustomerAuditSubscriber.GetTransport());
         Assert.Equal(4, CustomerAuditSubscriber.GetSubscriberCount());
+
+        Assert.Equal(typeof(InventoryChangedMessage), InventoryChangedSubscriber.GetMessageType());
+        Assert.Equal(SubscriberTransport.Memory, InventoryChangedSubscriber.GetTransport());
+        Assert.Equal(1, InventoryChangedSubscriber.GetSubscriberCount());
     }
 
     [Fact]
@@ -42,10 +55,16 @@ public sealed class GeneratedRegistrationTests(NetPubEmulatorFixture fixture)
             .ToArray();
 
         Assert.Contains(typeof(OrderCreatedSubscriber), implementationTypes);
-        Assert.Contains(typeof(InventoryChangedSubscriber), implementationTypes);
         Assert.Contains(typeof(CustomerAuditSubscriber), implementationTypes);
         Assert.Contains(typeof(CustomerWelcomeSubscriber), implementationTypes);
         Assert.Contains(typeof(AlertSubscriber), implementationTypes);
+
+        var inMemoryImplementationTypes = fixture.InMemoryConfiguration
+            .SubscriberConfigurations
+            .Select(configuration => configuration.GetImplementationType())
+            .ToArray();
+
+        Assert.Equal([typeof(InventoryChangedSubscriber)], inMemoryImplementationTypes);
     }
 
     [Fact]
@@ -69,9 +88,12 @@ public sealed class GeneratedRegistrationTests(NetPubEmulatorFixture fixture)
         Assert.Equal(
             OrderCreatedQueueConfiguration.QueueName,
             fixture.Configuration.QueueNamesByMessageType[typeof(OrderCreatedMessage)]);
+        var inMemoryRegistration = Assert.Single(
+            fixture.InMemoryConfiguration.SubscriberConfigurations);
         Assert.Equal(
-            nameof(InventoryChangedMessage),
-            fixture.Configuration.QueueNamesByMessageType[typeof(InventoryChangedMessage)]);
+            typeof(InventoryChangedMessage),
+            inMemoryRegistration.GetMessageType());
+        Assert.Equal(SubscriberTransport.Memory, inMemoryRegistration.GetTransport());
         Assert.Equal(
             CustomerRegisteredTopicConfiguration.TopicName,
             fixture.Configuration.TopicNamesByMessageType[typeof(CustomerRegisteredMessage)]);

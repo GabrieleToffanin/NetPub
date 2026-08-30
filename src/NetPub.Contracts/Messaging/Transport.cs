@@ -6,5 +6,6 @@ namespace NetPub.Contracts.Messaging;
 public enum Transport
 {
     Queue,
-    Topic
+    Topic,
+    Memory
 }

@@ -5,4 +5,5 @@ internal sealed record SubscriberModel(
     string MessageType,
     string PayloadType,
     TransportKind Transport,
+    ProviderKind Provider,
     int SubscriberCount);

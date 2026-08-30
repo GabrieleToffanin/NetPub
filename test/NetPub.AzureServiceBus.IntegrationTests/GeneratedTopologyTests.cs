@@ -23,10 +23,12 @@ public sealed class GeneratedTopologyTests(NetPubEmulatorFixture fixture)
     }
 
     [Fact]
-    public async Task QueueSubscriberWithoutConfiguration_ShouldCreateQueueNamedAfterMessage()
+    public async Task InMemorySubscriber_ShouldNotCreateAnAzureEntity()
     {
-        Assert.True(
+        Assert.False(
             await fixture.Administration.QueueExistsAsync(nameof(InventoryChangedMessage)));
+        Assert.False(
+            await fixture.Administration.TopicExistsAsync(nameof(InventoryChangedMessage)));
     }
 
     [Fact]

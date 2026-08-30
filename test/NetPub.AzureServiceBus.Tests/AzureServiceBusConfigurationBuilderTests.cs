@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NetPub.AzureServiceBus.Configuration;
 using NetPub.AzureServiceBus.Subscribing;
 using NetPub.AzureServiceBus.Tests.Stubs;
+using NetPub.Contracts.Shared;
 
 namespace NetPub.AzureServiceBus.Tests;
 

@@ -49,11 +49,19 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then
+            # A release tagged v1.0.0 (or 1.0.0) publishes the packages as 1.0.0.
             version="${RELEASE_TAG#v}"
           elif [ -n "$INPUT_VERSION" ]; then
             version="$INPUT_VERSION"
           else
             version="0.0.1-ci.${{ github.run_number }}"
+          fi
+
+          # Pushing to NuGet.org cannot be undone, so reject anything that is not a version.
+          if ! printf '%s' "$version" \
+            | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$version' is not a valid NuGet version."
+            exit 1
           fi
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -62,8 +70,15 @@ jobs:
       - name: Restore
         run: dotnet restore NetPub.slnx
 
+      # Version flows through the build so the assembly metadata matches the package version.
       - name: Build
-        run: dotnet build NetPub.slnx --configuration Release --no-restore
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+        run: >
+          dotnet build NetPub.slnx
+          --configuration Release
+          --no-restore
+          -p:Version="$PACKAGE_VERSION"
 
       # The integration suite needs the Azure Service Bus emulator and runs in the CI workflow.
       - name: Unit tests
@@ -84,20 +99,32 @@ jobs:
             --configuration Release \
             --no-build \
             --output artifacts \
-            /p:PackageVersion="$PACKAGE_VERSION"
+            -p:Version="$PACKAGE_VERSION"
 
           dotnet pack src/NetPub.AzureServiceBus/NetPub.AzureServiceBus.csproj \
             --configuration Release \
             --no-build \
             --output artifacts \
-            /p:PackageVersion="$PACKAGE_VERSION"
+            -p:Version="$PACKAGE_VERSION"
+
+          dotnet pack src/NetPub.InMemory/NetPub.InMemory.csproj \
+            --configuration Release \
+            --no-build \
+            --output artifacts \
+            -p:Version="$PACKAGE_VERSION"
+
+          dotnet pack src/NetPub.Publishing/NetPub.Publishing.csproj \
+            --configuration Release \
+            --no-build \
+            --output artifacts \
+            -p:Version="$PACKAGE_VERSION"
 
           # Also embeds NetPub.SourceGenerators.dll under analyzers/dotnet/cs.
           dotnet pack "$ENTRY_POINT_PROJECT" \
             --configuration Release \
             --no-build \
             --output artifacts \
-            /p:PackageVersion="$PACKAGE_VERSION"
+            -p:Version="$PACKAGE_VERSION"
 
       - name: Verify the generators are packaged
         env:
@@ -126,6 +153,8 @@ jobs:
           for package in \
             artifacts/NetPub.Contracts.*.nupkg \
             artifacts/NetPub.AzureServiceBus.*.nupkg \
+            artifacts/NetPub.InMemory.*.nupkg \
+            artifacts/NetPub.Publishing.*.nupkg \
             artifacts/NetPub.[0-9]*.nupkg; do
             dotnet nuget push "$package" \
               --source "$NUGET_SOURCE" \

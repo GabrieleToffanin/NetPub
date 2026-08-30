@@ -1,10 +1,11 @@
 using Azure.Messaging.ServiceBus.Administration;
 using NetPub.Contracts.Messaging;
+using NetPub.Contracts.Shared;
 
 namespace NetPub.AzureServiceBus.Subscribing;
 
 public interface ISubscriber<TMessage, TPayload>
-    : ISubscriber
+    : ISubscriberBase
     where TMessage : Message<TPayload>
 {
     static Type ICreatableRegistration.GetMessageType() => typeof(TMessage);

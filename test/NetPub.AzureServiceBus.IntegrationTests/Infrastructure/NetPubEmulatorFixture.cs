@@ -4,7 +4,8 @@ using DotNet.Testcontainers.Networks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NetPub.AzureServiceBus.Configuration;
-using NetPub.AzureServiceBus.Publishing;
+using NetPub.InMemory.Configuration;
+using NetPub.Publishing;
 using Testcontainers.MsSql;
 using Testcontainers.ServiceBus;
 
@@ -59,6 +60,9 @@ public sealed class NetPubEmulatorFixture : IAsyncLifetime
 
     public AzureServiceBusConfiguration Configuration =>
         Services.GetRequiredService<AzureServiceBusConfiguration>();
+
+    public InMemoryConfiguration InMemoryConfiguration =>
+        Services.GetRequiredService<InMemoryConfiguration>();
 
     public async Task InitializeAsync()
     {

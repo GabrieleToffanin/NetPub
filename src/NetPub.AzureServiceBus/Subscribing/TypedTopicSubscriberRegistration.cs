@@ -1,6 +1,7 @@
 ﻿using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
 using NetPub.Contracts.Messaging;
+using NetPub.Contracts.Shared;
 
 namespace NetPub.AzureServiceBus.Subscribing;
 

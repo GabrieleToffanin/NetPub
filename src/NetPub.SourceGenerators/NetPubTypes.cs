@@ -6,7 +6,15 @@ internal static class NetPubTypes
 
     public const string AzureServiceBusNamespace = "NetPub.AzureServiceBus";
 
+    public const string TransportNamespace = "NetPub.Contracts.Shared";
+
     public const string SubscribingNamespace = "NetPub.AzureServiceBus.Subscribing";
+
+    public const string InMemoryNamespace = "NetPub.InMemory";
+
+    public const string InMemorySubscribingNamespace = InMemoryNamespace + ".Subscribing";
+
+    public const string PublishingNamespace = "NetPub.Publishing";
 
     public const string ConfigurationNamespace = "NetPub.AzureServiceBus.Configuration";
 

@@ -23,8 +23,9 @@ internal static class SubscriberParser
             return GenerationResult<SubscriberModel>.FromDiagnostic(declarationDiagnostic);
         }
 
-        if (AttributeParser.GetInt32(symbol, NetPubTypes.ProviderAttribute) is { } provider &&
-            provider != 0)
+        var providerValue = AttributeParser.GetInt32(symbol, NetPubTypes.ProviderAttribute);
+        if (providerValue is { } provider &&
+            provider is not 0 and not 1)
         {
             return CreateDiagnostic(
                 DiagnosticDescriptors.ProviderIsNotSupported,
@@ -32,6 +33,9 @@ internal static class SubscriberParser
                 declaration);
         }
 
+        var providerKind = providerValue == 1
+            ? ProviderKind.InMemory
+            : ProviderKind.AzureServiceBus;
         var payloadType = MessageParser.FindPayloadType(
             context.SemanticModel.Compilation,
             context.Attributes[0].AttributeClass?.TypeArguments[0] as INamedTypeSymbol);
@@ -54,17 +58,35 @@ internal static class SubscriberParser
                 declaration);
         }
 
-        var transport = AttributeParser.GetInt32(symbol, NetPubTypes.TransportAttribute) == 1
-            ? TransportKind.Topic
-            : TransportKind.Queue;
+        var transport = GetTransportKind(symbol);
+        if (transport == TransportKind.Memory)
+        {
+            providerKind = ProviderKind.InMemory;
+        }
+        else if (providerKind == ProviderKind.InMemory)
+        {
+            transport = TransportKind.Memory;
+        }
 
         return GenerationResult<SubscriberModel>.FromModel(
-            new SubscriberModel(
+            new(
                 DeclarationParser.Create(symbol),
                 MessageParser.ToFullyQualifiedName(messageType),
                 MessageParser.ToFullyQualifiedName(payloadType),
                 transport,
+                providerKind,
                 subscriberCount));
+    }
+
+    private static TransportKind GetTransportKind(INamedTypeSymbol symbol)
+    {
+        var transport = AttributeParser.GetInt32(symbol, NetPubTypes.TransportAttribute) switch
+        {
+            1 => TransportKind.Topic,
+            2 => TransportKind.Memory,
+            _ => TransportKind.Queue
+        };
+        return transport;
     }
 
     private static GenerationResult<SubscriberModel> CreateDiagnostic(

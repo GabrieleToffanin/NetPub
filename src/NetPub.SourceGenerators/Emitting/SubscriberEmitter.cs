@@ -15,17 +15,36 @@ internal static class SubscriberEmitter
 
         var typeDeclaration = TypeDeclarationFactory.Create(
             model.Declaration,
-            SyntaxNames.GenericType(
+            GetInterfaceImplementationSyntax(messageType, payloadType, model.Provider),
+            CreateGetMessageType(messageType),
+            CreateGetTransport(model.Provider, model.Transport),
+            CreateGetSubscriberCount(model.SubscriberCount),
+            MakeSubscriptionMethodDeclarationFactory.CreateMakeSubscriptionMethodDeclaration(
+                messageType,
+                payloadType,
+                model.Provider));
+
+        return SourceFileFactory.Create(model.Declaration, typeDeclaration);
+    }
+
+    private static NameSyntax GetInterfaceImplementationSyntax(
+        TypeSyntax messageType,
+        TypeSyntax payloadType,
+        ProviderKind provider)
+    {
+        return provider switch
+        {
+            ProviderKind.InMemory => SyntaxNames.GenericType(
+                NetPubTypes.InMemorySubscribingNamespace,
+                "IInMemorySubscriber",
+                messageType,
+                payloadType),
+            _ => SyntaxNames.GenericType(
                 NetPubTypes.SubscribingNamespace,
                 "ISubscriber",
                 messageType,
-                payloadType),
-            CreateGetMessageType(messageType),
-            CreateGetTransport(model.Transport),
-            CreateGetSubscriberCount(model.SubscriberCount),
-            CreateMakeSubscription(messageType, payloadType));
-
-        return SourceFileFactory.Create(model.Declaration, typeDeclaration);
+                payloadType)
+        };
     }
 
     private static MemberDeclarationSyntax CreateGetMessageType(TypeSyntax messageType) =>
@@ -34,13 +53,30 @@ internal static class SubscriberEmitter
             "GetMessageType",
             TypeOfExpression(messageType));
 
-    private static MemberDeclarationSyntax CreateGetTransport(TransportKind transport) =>
+    private static MemberDeclarationSyntax CreateGetTransport(
+        ProviderKind provider,
+        TransportKind transport) =>
         CreateStaticMethod(
-            SubscriberTransportType,
+            SyntaxNames.Type(NetPubTypes.TransportNamespace, "SubscriberTransport"),
             "GetTransport",
             SyntaxNames.EnumMember(
-                SubscriberTransportType,
-                transport == TransportKind.Topic ? "Topic" : "Queue"));
+                SyntaxNames.Type(NetPubTypes.TransportNamespace, "SubscriberTransport"),
+                GetTransportKind(provider, transport)));
+
+    private static string GetTransportKind(ProviderKind provider, TransportKind transport)
+    {
+        if (provider == ProviderKind.InMemory)
+        {
+            return "Memory";
+        }
+
+        return transport switch
+        {
+            TransportKind.Queue => "Queue",
+            TransportKind.Topic => "Topic",
+            _ => "Memory"
+        };
+    }
 
     private static MemberDeclarationSyntax CreateGetSubscriberCount(int subscriberCount) =>
         CreateStaticMethod(
@@ -49,66 +85,6 @@ internal static class SubscriberEmitter
             LiteralExpression(
                 SyntaxKind.NumericLiteralExpression,
                 Literal(subscriberCount)));
-
-    private static MemberDeclarationSyntax CreateMakeSubscription(
-        TypeSyntax messageType,
-        TypeSyntax payloadType) =>
-        MethodDeclaration(
-                SyntaxNames.Type(
-                    NetPubTypes.SubscribingNamespace,
-                    "ISubscriberConfiguration"),
-                Identifier("MakeSubscription"))
-            .AddModifiers(
-                Token(SyntaxKind.PublicKeyword),
-                Token(SyntaxKind.StaticKeyword))
-            .WithParameterList(CreateMakeSubscriptionParameters())
-            .WithExpressionBody(
-                ArrowExpressionClause(
-                    CreateRegistrationInvocation(messageType, payloadType)))
-            .WithSemicolonToken(Token(SyntaxKind.SemicolonToken));
-
-    private static ParameterListSyntax CreateMakeSubscriptionParameters() =>
-        ParameterList(
-            SeparatedList(
-                new[]
-                {
-                    Parameter(Identifier("subscriberType"))
-                        .WithType(SyntaxNames.Type("System", "Type")),
-                    Parameter(Identifier("transport"))
-                        .WithType(SubscriberTransportType),
-                    Parameter(Identifier("subscriptionConfiguration"))
-                        .WithType(
-                            NullableType(
-                                SyntaxNames.Type(
-                                    NetPubTypes.AdministrationNamespace,
-                                    "CreateSubscriptionOptions"))),
-                    Parameter(Identifier("subscriberCount"))
-                        .WithType(PredefinedType(Token(SyntaxKind.IntKeyword)))
-                }));
-
-    private static ExpressionSyntax CreateRegistrationInvocation(
-        TypeSyntax messageType,
-        TypeSyntax payloadType) =>
-        InvocationExpression(
-                MemberAccessExpression(
-                    SyntaxKind.SimpleMemberAccessExpression,
-                    SyntaxNames.Type(
-                        NetPubTypes.SubscribingNamespace,
-                        "SubscriberRegistrationFactory"),
-                    GenericName(Identifier("Create"))
-                        .WithTypeArgumentList(
-                            TypeArgumentList(
-                                SeparatedList(new[] { messageType, payloadType })))))
-            .WithArgumentList(
-                ArgumentList(
-                    SeparatedList(
-                        new[]
-                        {
-                            Argument(IdentifierName("subscriberType")),
-                            Argument(IdentifierName("transport")),
-                            Argument(IdentifierName("subscriptionConfiguration")),
-                            Argument(IdentifierName("subscriberCount"))
-                        })));
 
     private static MemberDeclarationSyntax CreateStaticMethod(
         TypeSyntax returnType,
@@ -120,7 +96,4 @@ internal static class SubscriberEmitter
                 Token(SyntaxKind.StaticKeyword))
             .WithExpressionBody(ArrowExpressionClause(body))
             .WithSemicolonToken(Token(SyntaxKind.SemicolonToken));
-
-    private static NameSyntax SubscriberTransportType =>
-        SyntaxNames.Type(NetPubTypes.SubscribingNamespace, "SubscriberTransport");
 }

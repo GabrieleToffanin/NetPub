@@ -1,5 +1,5 @@
 namespace NetPub.AzureServiceBus.Subscribing;
 
-public interface ISubscriber : ICreatableRegistration
+public interface ISubscriberBase : ICreatableRegistration
 {
 }

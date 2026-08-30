@@ -1,6 +1,7 @@
 ﻿using Azure.Messaging.ServiceBus.Administration;
 using NetPub.AzureServiceBus.Subscribing;
 using NetPub.Contracts.Messaging;
+using NetPub.Contracts.Shared;
 
 namespace NetPub.AzureServiceBus.Configuration;
 
@@ -88,16 +89,16 @@ public sealed record AzureServiceBusConfigurationBuilder
         RegisterQueueSubscriber<TSubscriber>();
 
     public void AddQueueSubscriber<TSubscriber>()
-        where TSubscriber : class, ISubscriber =>
+        where TSubscriber : class, ISubscriberBase =>
         RegisterQueueSubscriber<TSubscriber>();
 
     public void AddSubscriber<TSubscriber>()
-        where TSubscriber : class, ISubscriber =>
+        where TSubscriber : class, ISubscriberBase =>
         AddSubscriber<TSubscriber>(null);
 
     public void AddSubscriber<TSubscriber>(
         Action<CreateSubscriptionOptions>? subscriptionConfiguration)
-        where TSubscriber : class, ISubscriber
+        where TSubscriber : class, ISubscriberBase
     {
         if (TSubscriber.GetTransport() == SubscriberTransport.Queue)
         {
@@ -116,7 +117,7 @@ public sealed record AzureServiceBusConfigurationBuilder
         AddTopicSubscriber<TMessage, TPayload, TSubscriber>(1);
 
     public void AddTopicSubscriber<TSubscriber>()
-        where TSubscriber : class, ISubscriber =>
+        where TSubscriber : class, ISubscriberBase =>
         AddTopicSubscriber<TSubscriber>(1);
 
     public void AddTopicSubscriber<TMessage, TPayload, TSubscriber>(
@@ -127,7 +128,7 @@ public sealed record AzureServiceBusConfigurationBuilder
 
     public void AddTopicSubscriber<TSubscriber>(
         int subscriberCount)
-        where TSubscriber : class, ISubscriber =>
+        where TSubscriber : class, ISubscriberBase =>
         RegisterTopicSubscriber<TSubscriber>(subscriberCount, null);
 
     public void AddTopicSubscriber<TMessage, TPayload, TSubscriber>(
@@ -140,7 +141,7 @@ public sealed record AzureServiceBusConfigurationBuilder
 
     public void AddTopicSubscriber<TSubscriber>(
         Action<CreateSubscriptionOptions> subscriptionConfiguration)
-        where TSubscriber : class, ISubscriber =>
+        where TSubscriber : class, ISubscriberBase =>
         AddTopicSubscriber<TSubscriber>(
             subscriptionConfiguration,
             1);
@@ -161,7 +162,7 @@ public sealed record AzureServiceBusConfigurationBuilder
     public void AddTopicSubscriber<TSubscriber>(
         int subscriberCount,
         Action<CreateSubscriptionOptions> subscriptionConfiguration)
-        where TSubscriber : class, ISubscriber
+        where TSubscriber : class, ISubscriberBase
     {
         ArgumentNullException.ThrowIfNull(subscriptionConfiguration);
 
@@ -182,7 +183,7 @@ public sealed record AzureServiceBusConfigurationBuilder
     public void AddTopicSubscriber<TSubscriber>(
         Action<CreateSubscriptionOptions> subscriptionConfiguration,
         int subscriberCount)
-        where TSubscriber : class, ISubscriber =>
+        where TSubscriber : class, ISubscriberBase =>
         AddTopicSubscriber<TSubscriber>(
             subscriberCount,
             subscriptionConfiguration);
@@ -247,7 +248,7 @@ public sealed record AzureServiceBusConfigurationBuilder
     }
 
     private void RegisterQueueSubscriber<TSubscriber>()
-        where TSubscriber : class, ISubscriber
+        where TSubscriber : class, ISubscriberBase
     {
         var registration = CreateSubscriberRegistration<TSubscriber>(
             SubscriberTransport.Queue,
@@ -262,7 +263,7 @@ public sealed record AzureServiceBusConfigurationBuilder
     private void RegisterTopicSubscriber<TSubscriber>(
         int subscriberCount,
         Action<CreateSubscriptionOptions>? subscriptionConfiguration)
-        where TSubscriber : class, ISubscriber
+        where TSubscriber : class, ISubscriberBase
     {
         ValidateSubscriberCount(subscriberCount);
         var messageType = TSubscriber.GetMessageType();
@@ -284,7 +285,7 @@ public sealed record AzureServiceBusConfigurationBuilder
         SubscriberTransport transport,
         CreateSubscriptionOptions? subscriptionConfiguration,
         int subscriberCount)
-        where TSubscriber : class, ISubscriber =>
+        where TSubscriber : class, ISubscriberBase =>
         TSubscriber.MakeSubscription(
                 typeof(TSubscriber),
                 transport,
@@ -341,7 +342,7 @@ public sealed record AzureServiceBusConfigurationBuilder
 
     private static void EnsureSubscriberRegistrationMatchesSubscriber<TSubscriber>(
         ISubscriberConfiguration registration)
-        where TSubscriber : class, ISubscriber
+        where TSubscriber : class, ISubscriberBase
     {
         if (registration.GetMessageType() != TSubscriber.GetMessageType() ||
             registration.GetImplementationType() != typeof(TSubscriber))

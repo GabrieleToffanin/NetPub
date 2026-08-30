@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using NetPub.AzureServiceBus.Configuration;
 using NetPub.Contracts.Messaging;
 using System.Text.Json;
+using NetPub.Contracts.Shared;
 
 namespace NetPub.AzureServiceBus.Subscribing;
 

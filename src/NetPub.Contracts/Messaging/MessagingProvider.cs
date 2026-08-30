@@ -5,5 +5,6 @@ namespace NetPub.Contracts.Messaging;
 /// </summary>
 public enum MessagingProvider
 {
-    AzureServiceBus
+    AzureServiceBus,
+    InMemory
 }

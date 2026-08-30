@@ -18,7 +18,8 @@ internal static class RegistrationParser
             : new SubscriberRegistration(
                 model.Declaration.GetFullyQualifiedName(),
                 model.MessageType,
-                model.Transport);
+                model.Transport,
+                model.Provider);
     }
 
     public static EntityRegistration? ParseEntityConfiguration(
@@ -60,9 +61,12 @@ internal static class RegistrationParser
             return null;
         }
 
-        var transport = AttributeParser.GetInt32(symbol, NetPubTypes.TransportAttribute) == 1
-            ? TransportKind.Topic
-            : TransportKind.Queue;
+        var transport = AttributeParser.GetInt32(symbol, NetPubTypes.TransportAttribute) switch
+        {
+            1 => TransportKind.Topic,
+            2 => TransportKind.Memory,
+            _ => TransportKind.Queue
+        };
 
         return new EntityRegistration(
             MessageParser.ToFullyQualifiedName(symbol),

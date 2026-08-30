@@ -23,6 +23,8 @@
 
     <ItemGroup>
         <ProjectReference Include="..\NetPub.AzureServiceBus\NetPub.AzureServiceBus.csproj" />
+        <ProjectReference Include="..\NetPub.InMemory\NetPub.InMemory.csproj" />
+        <ProjectReference Include="..\NetPub.Publishing\NetPub.Publishing.csproj" />
         <ProjectReference Include="..\NetPub.Contracts\NetPub.Contracts.csproj" />
         <!--
             The generator is consumed as an analyzer, never as a runtime reference. The reference

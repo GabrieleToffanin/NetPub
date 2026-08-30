@@ -1,7 +1,6 @@
-﻿using Azure.Messaging.ServiceBus;
-using NetPub.Contracts.Messaging;
+﻿using NetPub.Contracts.Messaging;
 
-namespace NetPub.AzureServiceBus.Publishing;
+namespace NetPub.Publishing;
 
 public interface IPublisher
 {

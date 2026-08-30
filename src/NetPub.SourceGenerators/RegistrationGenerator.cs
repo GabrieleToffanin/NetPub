@@ -110,9 +110,25 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
         }
 
         var subscriberRegistrations = subscribers.ToImmutableArray();
+        var azureSubscribers = subscriberRegistrations
+            .Where(static subscriber => subscriber.Provider == ProviderKind.AzureServiceBus)
+            .ToImmutableArray();
+        var inMemorySubscribers = subscriberRegistrations
+            .Where(static subscriber => subscriber.Provider == ProviderKind.InMemory)
+            .ToImmutableArray();
+        var azureDeclaredEntities = declaredEntities
+            .Where(static entity => entity.Transport != TransportKind.Memory)
+            .ToImmutableArray();
+
+        if (azureDeclaredEntities.IsEmpty && azureSubscribers.IsEmpty &&
+            inMemorySubscribers.IsEmpty)
+        {
+            return;
+        }
+
         var entities = RegistrationResolver.Resolve(
-            declaredEntities.ToImmutableArray(),
-            subscriberRegistrations,
+            azureDeclaredEntities,
+            azureSubscribers,
             out var diagnostics);
 
         foreach (var diagnostic in diagnostics)
@@ -125,14 +141,20 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
             return;
         }
 
+        var azureModel = new RegistrationModel(
+            new EquatableArray<EntityRegistration>(entities),
+            new EquatableArray<SubscriberRegistration>(SortSubscribers(azureSubscribers)),
+            subscriptions);
+        var inMemoryModel = new RegistrationModel(
+            new EquatableArray<EntityRegistration>(ImmutableArray<EntityRegistration>.Empty),
+            new EquatableArray<SubscriberRegistration>(
+                SortSubscribers(inMemorySubscribers)),
+            new EquatableArray<SubscriptionRegistration>(
+                ImmutableArray<SubscriptionRegistration>.Empty));
+
         context.AddSource(
             "NetPubServiceCollectionExtensions.g.cs",
-            RegistrationEmitter.Emit(
-                new RegistrationModel(
-                    new EquatableArray<EntityRegistration>(entities),
-                    new EquatableArray<SubscriberRegistration>(
-                        SortSubscribers(subscriberRegistrations)),
-                    subscriptions)));
+            RegistrationEmitter.Emit(azureModel, inMemoryModel));
     }
 
     private static ImmutableArray<SubscriberRegistration> SortSubscribers(

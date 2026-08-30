@@ -4,8 +4,8 @@ using NetPub.Contracts.Messaging;
 namespace NetPub.AzureServiceBus.IntegrationTests.Messaging;
 
 /// <summary>
-/// Has no configuration class at all: the queue is inferred from the transport declared by
-/// <see cref="InventoryChangedSubscriber"/> and is named after the message type.
+/// Is handled by the in-memory provider and therefore does not declare an Azure Service Bus
+/// entity.
 /// </summary>
 public record InventoryChangedMessage(
     string Id,
@@ -21,8 +21,8 @@ public record InventoryChangedPayload
 }
 
 [HandlesMessage<InventoryChangedMessage>]
-[Transport(Transport.Queue)]
-[Provider(MessagingProvider.AzureServiceBus)]
+[Transport(Transport.Memory)]
+[Provider(MessagingProvider.InMemory)]
 public sealed partial class InventoryChangedSubscriber(MessageRecorder recorder)
 {
     public ValueTask HandleAsync(

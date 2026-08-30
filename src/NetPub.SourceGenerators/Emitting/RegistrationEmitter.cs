@@ -15,7 +15,9 @@ internal static class RegistrationEmitter
 
     private const string MethodName = "AddNetPub";
 
-    public static SourceText Emit(RegistrationModel model)
+    public static SourceText Emit(
+        RegistrationModel azureModel,
+        RegistrationModel inMemoryModel)
     {
         var declaration = new DeclarationInfo(
             "NetPub",
@@ -23,17 +25,45 @@ internal static class RegistrationEmitter
             DeclarationKind.Class,
             true);
 
+        var hasAzureRegistrations =
+            azureModel.Entities.Count > 0 || azureModel.Subscribers.Count > 0;
+        var hasInMemoryRegistrations = inMemoryModel.Subscribers.Count > 0;
+        var members = new List<MemberDeclarationSyntax>();
+
+        if (hasInMemoryRegistrations)
+        {
+            members.Add(CreateInMemoryOverload(inMemoryModel));
+        }
+
+        if (hasAzureRegistrations)
+        {
+            members.Add(CreateDefaultOverload());
+            members.Add(CreateConfigurableOverload());
+            members.Add(CreateAdministrationOverload());
+            members.Add(CreateFullOverload(azureModel, inMemoryModel));
+        }
+
         var typeDeclaration = ClassDeclaration(Identifier(TypeName))
             .AddModifiers(
                 Token(SyntaxKind.PublicKeyword),
                 Token(SyntaxKind.StaticKeyword))
-            .AddMembers(
-                CreateDefaultOverload(),
-                CreateConfigurableOverload(),
-                CreateAdministrationOverload(),
-                CreateFullOverload(model));
+            .AddMembers(members.ToArray());
 
         return SourceFileFactory.Create(declaration, typeDeclaration);
+    }
+
+    private static MemberDeclarationSyntax CreateInMemoryOverload(
+        RegistrationModel model)
+    {
+        var statements = new StatementSyntax[]
+        {
+            ExpressionStatement(CreateAddInMemoryInvocation(model)),
+            ExpressionStatement(CreateAddPublisherInvocation()),
+            ReturnStatement(IdentifierName("services"))
+        };
+
+        return CreateMethod(CreateServiceCollectionParameter())
+            .WithBody(Block(statements));
     }
 
     private static MemberDeclarationSyntax CreateDefaultOverload() =>
@@ -83,15 +113,31 @@ internal static class RegistrationEmitter
                 CreateEmptyLambda("_")
             });
 
-    private static MemberDeclarationSyntax CreateFullOverload(RegistrationModel model) =>
-        CreateMethod(
+    private static MemberDeclarationSyntax CreateFullOverload(
+        RegistrationModel azureModel,
+        RegistrationModel inMemoryModel)
+    {
+        var statements = new List<StatementSyntax>
+        {
+            ExpressionStatement(CreateAddAzureServiceBusInvocation(azureModel))
+        };
+
+        if (inMemoryModel.Subscribers.Count > 0)
+        {
+            statements.Add(
+                ExpressionStatement(CreateAddInMemoryInvocation(inMemoryModel)));
+        }
+
+        statements.Add(ExpressionStatement(CreateAddPublisherInvocation()));
+        statements.Add(ReturnStatement(IdentifierName("services")));
+
+        return CreateMethod(
                 CreateServiceCollectionParameter(),
                 CreateConnectionStringParameter(),
                 CreateAdministrationConnectionStringParameter(),
                 CreateConfigureParameter())
-            .WithExpressionBody(
-                ArrowExpressionClause(CreateAddAzureServiceBusInvocation(model)))
-            .WithSemicolonToken(Token(SyntaxKind.SemicolonToken));
+            .WithBody(Block(statements));
+    }
 
     private static MemberDeclarationSyntax CreateForwardingOverload(
         ParameterSyntax[] parameters,
@@ -157,6 +203,39 @@ internal static class RegistrationEmitter
                                     .WithBlock(Block(CreateRegistrationStatements(model))))
                         })));
 
+    private static ExpressionSyntax CreateAddInMemoryInvocation(
+        RegistrationModel model) =>
+        InvocationExpression(
+                MemberAccessExpression(
+                    SyntaxKind.SimpleMemberAccessExpression,
+                    SyntaxNames.Type(
+                        NetPubTypes.InMemoryNamespace,
+                        "DependencyInjectionExtensions"),
+                    IdentifierName("AddInMemory")))
+            .WithArgumentList(
+                ArgumentList(
+                    SeparatedList(
+                        new[]
+                        {
+                            Argument(IdentifierName("services")),
+                            Argument(
+                                SimpleLambdaExpression(Parameter(Identifier("builder")))
+                                    .WithBlock(
+                                        Block(CreateInMemoryRegistrationStatements(model))))
+                        })));
+
+    private static ExpressionSyntax CreateAddPublisherInvocation() =>
+        InvocationExpression(
+                MemberAccessExpression(
+                    SyntaxKind.SimpleMemberAccessExpression,
+                    SyntaxNames.Type(
+                        NetPubTypes.PublishingNamespace,
+                        "DependencyInjectionExtensions"),
+                    IdentifierName("AddPublisher")))
+            .WithArgumentList(
+                ArgumentList(
+                    SingletonSeparatedList(Argument(IdentifierName("services")))));
+
     private static IEnumerable<StatementSyntax> CreateRegistrationStatements(
         RegistrationModel model)
     {
@@ -175,6 +254,18 @@ internal static class RegistrationEmitter
             InvocationExpression(IdentifierName("configure"))
                 .WithArgumentList(
                     ArgumentList(SingletonSeparatedList(Argument(IdentifierName("builder"))))));
+    }
+
+    private static IEnumerable<StatementSyntax> CreateInMemoryRegistrationStatements(
+        RegistrationModel model)
+    {
+        foreach (var subscriber in model.Subscribers)
+        {
+            yield return CreateBuilderStatement(
+                "AddSubscriber",
+                subscriber.SubscriberType,
+                null);
+        }
     }
 
     private static StatementSyntax CreateEntityStatement(EntityRegistration entity) =>

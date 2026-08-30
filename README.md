@@ -1,11 +1,12 @@
 # NetPub
 
-NetPub is a small, **Native AOT friendly** publish/subscribe layer on top of Azure Service Bus.
+NetPub is a small, **Native AOT friendly** publish/subscribe layer on top of Azure Service Bus and
+in-memory subscriber registrations.
 
 You describe your messaging topology with attributes, and a set of Roslyn **incremental source
 generators** writes the plumbing at compile time:
 
-* the `ISubscriber<TMessage, TPayload>` implementation of your handler,
+* the provider-specific subscriber implementation of your handler,
 * the queue/topic/subscription wiring,
 * a single `services.AddNetPub(connectionString)` entry point that registers everything.
 
@@ -119,6 +120,8 @@ message type.
 ### 4. Publish
 
 ```csharp
+using NetPub.Publishing;
+
 public sealed class OrderService(IPublisher publisher)
 {
     public ValueTask PlaceOrderAsync(string orderNumber, decimal total) =>
@@ -130,8 +133,8 @@ public sealed class OrderService(IPublisher publisher)
 }
 ```
 
-The destination (queue or topic) is resolved from the message type, so there is nothing else to
-pass.
+The destination (queue, topic or in-memory subscriber set) is resolved from the message type, so
+there is nothing else to pass.
 
 ---
 
@@ -142,8 +145,8 @@ All attributes live in `NetPub.Contracts.Messaging`.
 | Attribute | Applies to | Required | Default | Purpose |
 |---|---|---|---|---|
 | `[HandlesMessage<TMessage>]` | `partial class` | yes, on subscribers | – | Marks the class as a subscriber of `TMessage` and drives the generated implementation. |
-| `[Transport(Transport.Queue \| Transport.Topic)]` | subscriber class, message record | no | `Queue` | Chooses the transport. On a message record it declares the entity even when nobody subscribes. |
-| `[Provider(MessagingProvider.AzureServiceBus)]` | subscriber class | no | `AzureServiceBus` | Selects the messaging provider. Only Azure Service Bus is supported today. |
+| `[Transport(Transport.Queue \| Transport.Topic \| Transport.Memory)]` | subscriber class, message record | no | `Queue` | Chooses the transport. On a message record it declares the corresponding entity even when nobody subscribes; `Memory` never creates an Azure entity. |
+| `[Provider(MessagingProvider.AzureServiceBus \| MessagingProvider.InMemory)]` | subscriber class | no | `AzureServiceBus` | Selects the messaging provider. In-memory subscribers are registered without an Azure entity. |
 | `[SubscriberCount(n)]` | subscriber class | no | `1` | Maximum concurrent handler invocations (`MaxConcurrentCalls`) for the topic processor. |
 | `[QueueConfiguration<TMessage>]` | `partial class` | no | – | Marks a class that customises the `CreateQueueOptions` of `TMessage`. |
 | `[TopicConfiguration<TMessage>]` | `partial class` | no | – | Marks a class that customises the `CreateTopicOptions` of `TMessage`. |
@@ -280,8 +283,9 @@ public interface IPublisher
 ```
 
 The single type parameter overload is inferred from the argument, so `publisher.PublishAsync(message)`
-is normally all you need. Publishing a message with no queue and no topic throws
-`InvalidOperationException`.
+is normally all you need. Publishing a message with no configured provider throws
+`InvalidOperationException`. For manual configuration, call `services.AddPublisher()` after
+registering Azure Service Bus and/or in-memory subscribers.
 
 ---
 
@@ -303,7 +307,7 @@ public partial class OrderCreatedSubscriber
 {
     public static global::System.Type GetMessageType() => typeof(global::MyApp.OrderCreatedMessage);
 
-    public static global::NetPub.AzureServiceBus.Subscribing.SubscriberTransport GetTransport() => /* ... */;
+    public static global::NetPub.Contracts.Shared.SubscriberTransport GetTransport() => /* ... */;
 
     public static int GetSubscriberCount() => 1;
 
@@ -316,10 +320,18 @@ public partial class OrderCreatedSubscriber
 These `static` members implement the `static abstract` members of `ICreatableRegistration`, which
 is how NetPub builds a strongly typed registration without any runtime generic instantiation.
 
+For an in-memory subscriber, the generated implementation instead implements
+`IInMemorySubscriber<TMessage, TPayload>` and its `MakeSubscription` method creates an
+`IInMemorySubscriberConfiguration`. `AddNetPub` passes those registrations to `AddInMemory`;
+publishing then uses a typed double-dispatch bridge to resolve and invoke every matching
+subscriber.
+
 **`ConfigurationGenerator`** — adds the configuration interface to your `partial` configuration
 classes.
 
-**`RegistrationGenerator`** — emits `NetPub.NetPubServiceCollectionExtensions.AddNetPub`:
+**`RegistrationGenerator`** — emits `NetPub.NetPubServiceCollectionExtensions.AddNetPub`. Azure
+declarations are passed to `AddAzureServiceBus`, while in-memory declarations are passed to
+`AddInMemory`:
 
 ```csharp
 public static IServiceCollection AddNetPub(
@@ -343,6 +355,9 @@ public static IServiceCollection AddNetPub(
         });
 ```
 
+When an assembly contains both providers, the generated Azure overload invokes both registration
+methods. An in-memory-only assembly also gets a parameterless `services.AddNetPub()` overload.
+
 Nothing is emitted if the assembly declares no NetPub attribute, or if it does not reference
 `Microsoft.Extensions.DependencyInjection`.
 
@@ -364,11 +379,13 @@ services.AddNetPub(connectionString);
 services.AddNetPub(connectionString, configure);
 services.AddNetPub(connectionString, administrationConnectionString);
 services.AddNetPub(connectionString, administrationConnectionString, configure);
+services.AddNetPub();
 ```
 
 * The two parameter overloads use the same connection string for messaging and for the
   management API. Separate strings are useful when the management endpoint differs, for example
   against the Azure Service Bus emulator.
+* The parameterless overload is emitted for assemblies that only declare in-memory subscribers.
 * `configure` is invoked **after** every generated registration, so it can add anything the
   generator cannot infer:
 
@@ -382,11 +399,14 @@ services.AddNetPub(
 
 ## Manual configuration without generators
 
-The generators are optional sugar. `AzureServiceBusConfigurationBuilder` is public and can be
-used directly, in which case your subscribers implement `ISubscriber<TMessage, TPayload>`
-explicitly:
+The generators are optional sugar. `AzureServiceBusConfigurationBuilder` and
+`InMemoryConfigurationBuilder` are public and can be used directly. Azure subscribers implement
+`ISubscriber<TMessage, TPayload>` explicitly, while in-memory subscribers implement
+`IInMemorySubscriber<TMessage, TPayload>`:
 
 ```csharp
+using NetPub.Publishing;
+
 services.AddAzureServiceBus(connectionString, builder =>
 {
     builder.AddQueue<OrderCreatedMessage>(options => options.Name = "netpub-orders");
@@ -395,6 +415,13 @@ services.AddAzureServiceBus(connectionString, builder =>
     builder.AddTopic<CustomerRegisteredMessage>(options => options.Name = "netpub-customers");
     builder.AddTopicSubscriber<CustomerAuditSubscriber>(subscriberCount: 4);
 });
+
+services.AddInMemory(builder =>
+{
+    builder.AddSubscriber<InMemorySubscriber>();
+});
+
+services.AddPublisher();
 ```
 
 ---
@@ -433,7 +460,9 @@ NetPub is designed to stay trimmable and AOT safe:
 |---|---|
 | `src/NetPub` | The package users install: facade plus the packaged analyzers. |
 | `src/NetPub.Contracts` | Messages, payload contracts and every NetPub attribute. |
-| `src/NetPub.AzureServiceBus` | Publisher, dispatcher, topology initializer, configuration builder. |
+| `src/NetPub.AzureServiceBus` | Azure Service Bus dispatcher, topology initializer and configuration builder. |
+| `src/NetPub.InMemory` | In-memory subscriber registrations and dependency-injection integration. |
+| `src/NetPub.Publishing` | Common publisher and provider routing. |
 | `src/NetPub.SourceGenerators` | The three incremental generators (`netstandard2.0`). |
 | `test/NetPub.AzureServiceBus.Tests` | Unit tests, no infrastructure required. |
 | `test/NetPub.AzureServiceBus.IntegrationTests` | End to end tests on the Azure Service Bus emulator via Testcontainers. |
@@ -519,4 +548,3 @@ publishing.
 Pushes to `master` still publish a `0.0.1-ci.<run number>` prerelease, and
 `workflow_dispatch` lets you pick an arbitrary version. The `CI` workflow is the one running the
 integration suite, since it needs a Docker daemon.
-

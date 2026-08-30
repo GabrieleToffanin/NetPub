@@ -7,6 +7,8 @@
     <Project Path="src/NetPub.AzureServiceBus/NetPub.AzureServiceBus.csproj" />
     <Project Path="src/NetPub.Contracts/NetPub.Contracts.csproj" />
     <Project Path="src/NetPub/NetPub.csproj" />
+    <Project Path="src/NetPub.InMemory/NetPub.InMemory.csproj" />
+    <Project Path="src/NetPub.Publishing/NetPub.Publishing.csproj" />
     <Project Path="src/NetPub.SourceGenerators/NetPub.SourceGenerators.csproj" />
   </Folder>
 </Solution>

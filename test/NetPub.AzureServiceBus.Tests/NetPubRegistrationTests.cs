@@ -1,7 +1,12 @@
 using Microsoft.Extensions.DependencyInjection;
 using NetPub.AzureServiceBus.Configuration;
+using NetPub.AzureServiceBus.IntegrationTests.Messaging;
 using NetPub.AzureServiceBus.Subscribing;
 using NetPub.AzureServiceBus.Tests.Stubs;
+using NetPub.Contracts.Shared;
+using NetPub.InMemory.Configuration;
+using NetPub.InMemory.Subscribing;
+using NetPub.Publishing;
 
 namespace NetPub.AzureServiceBus.Tests;
 
@@ -89,6 +94,64 @@ public sealed class NetPubRegistrationTests
         Assert.Contains(
             services,
             descriptor => descriptor.ImplementationType == typeof(GeneratedQueueSubscriber));
+    }
+
+    [Fact]
+    public void AddNetPub_ShouldRegisterInMemorySubscribersSeparately()
+    {
+        var services = new ServiceCollection();
+
+        services.AddNetPub();
+
+        var configuration = services
+                               .Single(descriptor =>
+                                   descriptor.ServiceType == typeof(InMemoryConfiguration))
+                               .ImplementationInstance as InMemoryConfiguration
+                           ?? throw new InvalidOperationException(
+                               "The InMemory configuration was not registered.");
+        
+        Assert.Contains(configuration.SubscriberConfigurations, 
+            registration =>
+                registration.GetImplementationType() == typeof(GeneratedInMemorySubscriber));
+
+        var registration = configuration.SubscriberConfigurations.FirstOrDefault(registration =>
+            registration.GetImplementationType() == typeof(GeneratedInMemorySubscriber))!;
+        
+        Assert.Equal(
+            typeof(GeneratedInMemorySubscriber),
+            registration.GetImplementationType());
+        Assert.Equal(
+            typeof(IInMemorySubscriber<InMemorySampleMessage, InMemorySamplePayload>),
+            registration.GetServiceType());
+        Assert.Contains(
+            services,
+            descriptor =>
+                descriptor.ServiceType ==
+                typeof(IInMemorySubscriber<InMemorySampleMessage, InMemorySamplePayload>) &&
+                descriptor.ImplementationType == typeof(GeneratedInMemorySubscriber));
+    }
+    
+    [Fact]
+    public async Task PublishAsyncOnSourceGenerated_ShouldDispatchToEverySubscriberForMessageType()
+    {
+        var recorder = new DispatchRecorder();
+        var services = new ServiceCollection()
+            .AddSingleton(recorder);
+
+        services.AddNetPub();
+
+        await using var provider = services.BuildServiceProvider();
+        var publisher = provider.GetRequiredService<IPublisher>();
+        var message = new MemeMessage(
+            "message-id",
+            "tests",
+            new MemeMessagePayload());
+
+        await publisher.PublishAsync(message);
+
+        Assert.Equal(
+            [nameof(MemeSubscriber)],
+            recorder.Received);
     }
 
     private static AzureServiceBusConfiguration BuildConfiguration()

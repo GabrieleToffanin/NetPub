@@ -1,8 +1,8 @@
 using Azure.Messaging.ServiceBus;
 using NetPub.AzureServiceBus.Configuration;
-using NetPub.AzureServiceBus.Publishing;
 using NetPub.AzureServiceBus.Tests.Stubs;
 using System.Text.Json;
+using NetPub.Publishing;
 
 namespace NetPub.AzureServiceBus.Tests;
 
@@ -16,7 +16,7 @@ public sealed class AzureServiceBusPublisherTests
     {
         var configuration = CreateConfiguration();
         await using var client = new RecordingServiceBusClient();
-        var publisher = new AzureServiceBusPublisher(client, configuration);
+        var publisher = new Publisher(client, configuration, null, null);
         var message = new SampleMessage(
             "message-id",
             "test",
@@ -36,7 +36,7 @@ public sealed class AzureServiceBusPublisherTests
     {
         var configuration = CreateConfiguration();
         await using var client = new RecordingServiceBusClient();
-        var publisher = new AzureServiceBusPublisher(client, configuration);
+        var publisher = new Publisher(client, configuration, null, null);
         var cancellationToken = new CancellationTokenSource().Token;
 
         await publisher.PublishAsync<SampleMessage, SamplePayload>(
@@ -51,7 +51,7 @@ public sealed class AzureServiceBusPublisherTests
     {
         var configuration = CreateTopicConfiguration();
         await using var client = new RecordingServiceBusClient();
-        var publisher = new AzureServiceBusPublisher(client, configuration);
+        var publisher = new Publisher(client, configuration, null, null);
         var message = new SampleMessage(
             "message-id",
             "test",
@@ -70,15 +70,17 @@ public sealed class AzureServiceBusPublisherTests
     public async Task PublishAsync_ShouldRejectUnconfiguredMessageType()
     {
         await using var client = new RecordingServiceBusClient();
-        var publisher = new AzureServiceBusPublisher(
+        var publisher = new Publisher(
             client,
-            new AzureServiceBusConfiguration());
+            new AzureServiceBusConfiguration(),
+            null,
+            null);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => publisher.PublishAsync<SampleMessage, SamplePayload>(
                 new SampleMessage("message-id", "test", new SamplePayload())).AsTask());
 
-        Assert.Contains("No queue is configured", exception.Message);
+        Assert.Contains("No publisher is configured", exception.Message);
         Assert.Null(client.Sender);
     }
 
@@ -86,9 +88,11 @@ public sealed class AzureServiceBusPublisherTests
     public async Task PublishAsync_ShouldRejectNullMessage()
     {
         await using var client = new RecordingServiceBusClient();
-        var publisher = new AzureServiceBusPublisher(
+        var publisher = new Publisher(
             client,
-            new AzureServiceBusConfiguration());
+            new AzureServiceBusConfiguration(),
+            null,
+            null);
 
         var exception = await Assert.ThrowsAsync<ArgumentNullException>(
             () => publisher.PublishAsync<SampleMessage, SamplePayload>(null!).AsTask());
