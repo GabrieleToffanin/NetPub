@@ -1,5 +1,7 @@
+using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using NetPub.SourceGenerators.Emitting;
@@ -8,11 +10,18 @@ using NetPub.SourceGenerators.Parsing;
 
 namespace NetPub.SourceGenerators;
 
+/// <summary>
+/// Emits the registration module of the current assembly and the aggregated <c>AddNetPub</c>
+/// that wires it together with the modules of every referenced assembly.
+/// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class RegistrationGenerator : IIncrementalGenerator
 {
-    private const string ServiceCollectionMetadataName =
-        "Microsoft.Extensions.DependencyInjection.IServiceCollection";
+    private static readonly ProviderKind[] RemoteProviders =
+    [
+        ProviderKind.AzureServiceBus,
+        ProviderKind.RabbitMq
+    ];
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -54,9 +63,8 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
                     syntaxContext,
                     cancellationToken));
 
-        var supportsDependencyInjection = context.CompilationProvider.Select(
-            static (compilation, _) =>
-                compilation.GetTypeByMetadataName(ServiceCollectionMetadataName) is not null);
+        var compilationInfo = context.CompilationProvider.Select(
+            static (compilation, _) => ReferencedModuleParser.Parse(compilation));
 
         var declaredEntities = queues.Collect()
             .Combine(topics.Collect())
@@ -71,7 +79,7 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
                 new EquatableArray<SubscriberRegistration>(values)))
             .Combine(subscriptions.Collect().Select(static (values, _) =>
                 new EquatableArray<SubscriptionRegistration>(values)))
-            .Combine(supportsDependencyInjection);
+            .Combine(compilationInfo);
 
         context.RegisterSourceOutput(registrations, static (productionContext, values) =>
             Execute(
@@ -85,8 +93,7 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
     private static IncrementalValuesProvider<TRegistration> CreateProvider<TRegistration>(
         IncrementalGeneratorInitializationContext context,
         string attributeMetadataName,
-        System.Func<GeneratorAttributeSyntaxContext, System.Threading.CancellationToken,
-            TRegistration?> transform)
+        Func<GeneratorAttributeSyntaxContext, CancellationToken, TRegistration?> transform)
         where TRegistration : class =>
         context.SyntaxProvider
             .ForAttributeWithMetadataName(
@@ -101,65 +108,165 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
         EquatableArray<EntityRegistration> declaredEntities,
         EquatableArray<SubscriberRegistration> subscribers,
         EquatableArray<SubscriptionRegistration> subscriptions,
-        bool supportsDependencyInjection)
+        CompilationInfo compilationInfo)
     {
-        if (!supportsDependencyInjection ||
-            (declaredEntities.Count == 0 && subscribers.Count == 0))
-        {
-            return;
-        }
-
-        var subscriberRegistrations = subscribers.ToImmutableArray();
-        var azureSubscribers = subscriberRegistrations
-            .Where(static subscriber => subscriber.Provider == ProviderKind.AzureServiceBus)
-            .ToImmutableArray();
-        var inMemorySubscribers = subscriberRegistrations
-            .Where(static subscriber => subscriber.Provider == ProviderKind.InMemory)
-            .ToImmutableArray();
-        var azureDeclaredEntities = declaredEntities
-            .Where(static entity => entity.Transport != TransportKind.Memory)
-            .ToImmutableArray();
-
-        if (azureDeclaredEntities.IsEmpty && azureSubscribers.IsEmpty &&
-            inMemorySubscribers.IsEmpty)
-        {
-            return;
-        }
-
-        var entities = RegistrationResolver.Resolve(
-            azureDeclaredEntities,
-            azureSubscribers,
-            out var diagnostics);
-
-        foreach (var diagnostic in diagnostics)
-        {
-            context.ReportDiagnostic(diagnostic.ToDiagnostic());
-        }
-
-        if (!diagnostics.IsEmpty)
-        {
-            return;
-        }
-
-        var azureModel = new RegistrationModel(
-            new EquatableArray<EntityRegistration>(entities),
-            new EquatableArray<SubscriberRegistration>(SortSubscribers(azureSubscribers)),
+        var localModule = CreateLocalModule(
+            context,
+            compilationInfo.AssemblyName,
+            declaredEntities,
+            subscribers,
             subscriptions);
-        var inMemoryModel = new RegistrationModel(
-            new EquatableArray<EntityRegistration>(ImmutableArray<EntityRegistration>.Empty),
-            new EquatableArray<SubscriberRegistration>(
-                SortSubscribers(inMemorySubscribers)),
-            new EquatableArray<SubscriptionRegistration>(
-                ImmutableArray<SubscriptionRegistration>.Empty));
+        if (localModule is not null)
+        {
+            context.AddSource(ModuleEmitter.HintName, ModuleEmitter.Emit(localModule));
+        }
 
-        context.AddSource(
-            "NetPubServiceCollectionExtensions.g.cs",
-            RegistrationEmitter.Emit(azureModel, inMemoryModel));
+        var modules = CollectModules(localModule, compilationInfo.ReferencedModules);
+        if (modules.IsEmpty || !compilationInfo.SupportsDependencyInjection)
+        {
+            return;
+        }
+
+        context.AddSource(RegistrationEmitter.HintName, RegistrationEmitter.Emit(modules));
     }
 
-    private static ImmutableArray<SubscriberRegistration> SortSubscribers(
-        ImmutableArray<SubscriberRegistration> subscribers) =>
-        subscribers
-            .OrderBy(static subscriber => subscriber.SubscriberType, System.StringComparer.Ordinal)
-            .ToImmutableArray();
+    /// <summary>
+    /// Builds the module of the current assembly, or <see langword="null"/> when it declares
+    /// nothing or when its declarations are inconsistent (the diagnostics are reported here).
+    /// </summary>
+    private static ModuleModel? CreateLocalModule(
+        SourceProductionContext context,
+        string assemblyName,
+        EquatableArray<EntityRegistration> declaredEntities,
+        EquatableArray<SubscriberRegistration> subscribers,
+        EquatableArray<SubscriptionRegistration> subscriptions)
+    {
+        var registrations = ImmutableArray.CreateBuilder<RegistrationModel>();
+        var hasDiagnostics = false;
+
+        foreach (var provider in RemoteProviders)
+        {
+            var registration = ResolveRemoteProvider(
+                provider,
+                declaredEntities,
+                subscribers,
+                subscriptions,
+                out var diagnostics);
+
+            foreach (var diagnostic in diagnostics)
+            {
+                context.ReportDiagnostic(diagnostic.ToDiagnostic());
+            }
+
+            hasDiagnostics |= !diagnostics.IsEmpty;
+            if (!registration.IsEmpty)
+            {
+                registrations.Add(registration);
+            }
+        }
+
+        var inMemory = new RegistrationModel(
+            ProviderKind.InMemory,
+            new EquatableArray<EntityRegistration>(ImmutableArray<EntityRegistration>.Empty),
+            new EquatableArray<SubscriberRegistration>(FilterSubscribers(subscribers, ProviderKind.InMemory)),
+            new EquatableArray<SubscriptionRegistration>(ImmutableArray<SubscriptionRegistration>.Empty));
+        if (!inMemory.IsEmpty)
+        {
+            registrations.Add(inMemory);
+        }
+
+        return hasDiagnostics || registrations.Count == 0
+            ? null
+            : new ModuleModel(
+                ModuleEmitter.CreateTypeName(assemblyName),
+                new EquatableArray<RegistrationModel>(registrations.ToImmutable()));
+    }
+
+    private static RegistrationModel ResolveRemoteProvider(
+        ProviderKind provider,
+        EquatableArray<EntityRegistration> declaredEntities,
+        EquatableArray<SubscriberRegistration> subscribers,
+        EquatableArray<SubscriptionRegistration> subscriptions,
+        out ImmutableArray<DiagnosticInfo> diagnostics)
+    {
+        var providerSubscribers = FilterSubscribers(subscribers, provider);
+        var entities = RegistrationResolver.Resolve(
+            FilterEntities(declaredEntities, provider),
+            providerSubscribers,
+            out diagnostics);
+
+        return new RegistrationModel(
+            provider,
+            new EquatableArray<EntityRegistration>(entities),
+            new EquatableArray<SubscriberRegistration>(providerSubscribers),
+            new EquatableArray<SubscriptionRegistration>(FilterSubscriptions(subscriptions, provider)));
+    }
+
+    private static ImmutableArray<ModuleReference> CollectModules(
+        ModuleModel? localModule,
+        EquatableArray<ModuleReference> referencedModules)
+    {
+        var modules = ImmutableArray.CreateBuilder<ModuleReference>();
+        modules.AddRange(referencedModules);
+
+        // The local module runs last so that its explicit entities are applied after the
+        // defaults requested by referenced modules; the builders make the order irrelevant anyway.
+        if (localModule is not null)
+        {
+            modules.Add(new ModuleReference(localModule.GetFullyQualifiedName(), localModule.GetProviders()));
+        }
+
+        return modules.ToImmutable();
+    }
+
+    private static ImmutableArray<EntityRegistration> FilterEntities(
+        EquatableArray<EntityRegistration> entities,
+        ProviderKind provider)
+    {
+        var filtered = ImmutableArray.CreateBuilder<EntityRegistration>();
+        foreach (var entity in entities)
+        {
+            if (entity.Provider == provider)
+            {
+                filtered.Add(entity);
+            }
+        }
+
+        return filtered.ToImmutable();
+    }
+
+    private static ImmutableArray<SubscriberRegistration> FilterSubscribers(
+        EquatableArray<SubscriberRegistration> subscribers,
+        ProviderKind provider)
+    {
+        var filtered = new List<SubscriberRegistration>();
+        foreach (var subscriber in subscribers)
+        {
+            if (subscriber.Provider == provider)
+            {
+                filtered.Add(subscriber);
+            }
+        }
+
+        filtered.Sort(static (left, right) =>
+            string.CompareOrdinal(left.SubscriberType, right.SubscriberType));
+
+        return filtered.ToImmutableArray();
+    }
+
+    private static ImmutableArray<SubscriptionRegistration> FilterSubscriptions(
+        EquatableArray<SubscriptionRegistration> subscriptions,
+        ProviderKind provider)
+    {
+        var filtered = ImmutableArray.CreateBuilder<SubscriptionRegistration>();
+        foreach (var subscription in subscriptions)
+        {
+            if (subscription.Provider == provider)
+            {
+                filtered.Add(subscription);
+            }
+        }
+
+        return filtered.ToImmutable();
+    }
 }

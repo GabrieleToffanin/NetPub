@@ -6,5 +6,6 @@ namespace NetPub.Contracts.Messaging;
 public enum MessagingProvider
 {
     AzureServiceBus,
-    InMemory
+    InMemory,
+    RabbitMq
 }

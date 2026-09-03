@@ -1,23 +1,31 @@
-﻿using Azure.Messaging.ServiceBus;
+using System.Diagnostics.CodeAnalysis;
+using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
 using NetPub.Contracts.Messaging;
 using NetPub.Contracts.Shared;
 
 namespace NetPub.AzureServiceBus.Subscribing;
 
-internal sealed class TypedQueueSubscriberRegistration<TMessage, TPayload>(Type subscriberType)
+internal sealed class TypedQueueSubscriberRegistration<TMessage, TPayload>(
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
+    Type subscriberType,
+    int subscriberCount)
     : ISubscriberConfiguration, IDispatchableSubscription
     where TMessage : Message<TPayload>
 {
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
+    private readonly Type _subscriberType = subscriberType;
+
     public Type GetMessageType() => typeof(TMessage);
 
     public Type GetServiceType() => typeof(ISubscriber<TMessage, TPayload>);
 
-    public Type GetImplementationType() => SubscriberType;
+    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
+    public Type GetImplementationType() => _subscriberType;
 
     public SubscriberTransport GetTransport() => SubscriberTransport.Queue;
 
-    public int GetSubscriberCount() => 1;
+    public int GetSubscriberCount() => subscriberCount;
 
     public CreateSubscriptionOptions? GetSubscriptionConfiguration() => null;
 
@@ -26,6 +34,4 @@ internal sealed class TypedQueueSubscriberRegistration<TMessage, TPayload>(Type 
         ServiceBusReceivedMessage message,
         CancellationToken cancellationToken = default) =>
         dispatcher.DispatchAsync<TMessage, TPayload>(message, cancellationToken);
-
-    private Type SubscriberType { get; } = subscriberType;
 }

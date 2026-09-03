@@ -1,5 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using Azure.Messaging.ServiceBus.Administration;
 using NetPub.Contracts.Messaging;
+using NetPub.Contracts.Resilience;
 using NetPub.Contracts.Shared;
 
 namespace NetPub.AzureServiceBus.Subscribing;
@@ -15,7 +17,10 @@ public interface ISubscriber<TMessage, TPayload>
 
     static int ICreatableRegistration.GetSubscriberCount() => 1;
 
+    static RetryPolicy? ICreatableRegistration.GetRetryPolicy() => null;
+
     static ISubscriberConfiguration ICreatableRegistration.MakeSubscription(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
         Type subscriberType,
         SubscriberTransport transport,
         CreateSubscriptionOptions? subscriptionConfiguration,

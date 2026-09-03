@@ -9,8 +9,8 @@
 
     <PropertyGroup>
         <PackageId>NetPub</PackageId>
-        <Description>AOT friendly publish/subscribe abstractions over Azure Service Bus, with Roslyn source generators that remove the registration boilerplate.</Description>
-        <PackageTags>azure-service-bus;messaging;pubsub;source-generator;aot</PackageTags>
+        <Description>AOT friendly publish/subscribe abstractions over Azure Service Bus and RabbitMQ, with Roslyn source generators that remove the registration boilerplate.</Description>
+        <PackageTags>azure-service-bus;rabbitmq;messaging;pubsub;source-generator;aot</PackageTags>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <IsAotCompatible>true</IsAotCompatible>
         <IncludeSymbols>true</IncludeSymbols>
@@ -23,6 +23,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\NetPub.AzureServiceBus\NetPub.AzureServiceBus.csproj" />
+        <ProjectReference Include="..\NetPub.RabbitMq\NetPub.RabbitMq.csproj" />
         <ProjectReference Include="..\NetPub.InMemory\NetPub.InMemory.csproj" />
         <ProjectReference Include="..\NetPub.Publishing\NetPub.Publishing.csproj" />
         <ProjectReference Include="..\NetPub.Contracts\NetPub.Contracts.csproj" />

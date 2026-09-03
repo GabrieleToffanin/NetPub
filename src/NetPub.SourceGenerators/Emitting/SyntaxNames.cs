@@ -7,6 +7,12 @@ namespace NetPub.SourceGenerators.Emitting;
 
 internal static class SyntaxNames
 {
+    public static NameSyntax SubscriberTransport =>
+        Type(NetPubTypes.TransportNamespace, "SubscriberTransport");
+
+    public static NameSyntax ServiceCollection =>
+        Type(NetPubTypes.DependencyInjectionNamespace, "IServiceCollection");
+
     public static NameSyntax Namespace(string @namespace) =>
         (NameSyntax)ParseName("global::" + @namespace);
 
@@ -22,6 +28,9 @@ internal static class SyntaxNames
             GenericName(Identifier(name))
                 .WithTypeArgumentList(TypeArgumentList(SeparatedList(typeArguments))));
 
+    public static NameSyntax Action(TypeSyntax argumentType) =>
+        GenericType("System", "Action", argumentType);
+
     public static TypeSyntax FromDisplayString(string fullyQualifiedName) =>
         ParseTypeName(fullyQualifiedName);
 
@@ -30,4 +39,17 @@ internal static class SyntaxNames
             SyntaxKind.SimpleMemberAccessExpression,
             enumType,
             IdentifierName(member));
+
+    /// <summary>
+    /// <c>[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]</c>.
+    /// </summary>
+    public static AttributeSyntax PublicConstructorsAttribute() =>
+        Attribute(Type(NetPubTypes.CodeAnalysisNamespace, "DynamicallyAccessedMembers"))
+            .WithArgumentList(
+                AttributeArgumentList(
+                    SingletonSeparatedList(
+                        AttributeArgument(
+                            EnumMember(
+                                Type(NetPubTypes.CodeAnalysisNamespace, "DynamicallyAccessedMemberTypes"),
+                                "PublicConstructors")))));
 }

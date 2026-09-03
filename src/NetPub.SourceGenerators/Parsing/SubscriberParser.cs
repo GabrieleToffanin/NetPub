@@ -23,27 +23,22 @@ internal static class SubscriberParser
             return GenerationResult<SubscriberModel>.FromDiagnostic(declarationDiagnostic);
         }
 
-        var providerValue = AttributeParser.GetInt32(symbol, NetPubTypes.ProviderAttribute);
-        if (providerValue is { } provider &&
-            provider is not 0 and not 1)
-        {
-            return CreateDiagnostic(
-                DiagnosticDescriptors.ProviderIsNotSupported,
-                symbol,
-                declaration);
-        }
-
-        var providerKind = providerValue == 1
-            ? ProviderKind.InMemory
-            : ProviderKind.AzureServiceBus;
+        var messageType = context.Attributes[0].AttributeClass?.TypeArguments[0];
         var payloadType = MessageParser.FindPayloadType(
             context.SemanticModel.Compilation,
-            context.Attributes[0].AttributeClass?.TypeArguments[0] as INamedTypeSymbol);
-        var messageType = context.Attributes[0].AttributeClass?.TypeArguments[0];
+            messageType as INamedTypeSymbol);
         if (payloadType is null || messageType is null)
         {
             return CreateDiagnostic(
                 DiagnosticDescriptors.MessageMustDeriveFromMessage,
+                symbol,
+                declaration);
+        }
+
+        if (!ProviderParser.TryResolve(symbol, messageType, out var provider))
+        {
+            return CreateDiagnostic(
+                DiagnosticDescriptors.ProviderIsNotSupported,
                 symbol,
                 declaration);
         }
@@ -58,14 +53,13 @@ internal static class SubscriberParser
                 declaration);
         }
 
-        var transport = GetTransportKind(symbol);
-        if (transport == TransportKind.Memory)
+        var retry = ParseRetryPolicy(symbol);
+        if (retry is not null && !IsValid(retry))
         {
-            providerKind = ProviderKind.InMemory;
-        }
-        else if (providerKind == ProviderKind.InMemory)
-        {
-            transport = TransportKind.Memory;
+            return CreateDiagnostic(
+                DiagnosticDescriptors.RetryPolicyIsInvalid,
+                symbol,
+                declaration);
         }
 
         return GenerationResult<SubscriberModel>.FromModel(
@@ -73,20 +67,55 @@ internal static class SubscriberParser
                 DeclarationParser.Create(symbol),
                 MessageParser.ToFullyQualifiedName(messageType),
                 MessageParser.ToFullyQualifiedName(payloadType),
-                transport,
-                providerKind,
-                subscriberCount));
+                GetTransportKind(symbol, provider),
+                provider,
+                subscriberCount,
+                retry));
     }
 
-    private static TransportKind GetTransportKind(INamedTypeSymbol symbol)
+    private static RetryPolicyModel? ParseRetryPolicy(INamedTypeSymbol symbol)
     {
-        var transport = AttributeParser.GetInt32(symbol, NetPubTypes.TransportAttribute) switch
+        var attribute = AttributeParser.Find(symbol, NetPubTypes.RetryAttribute);
+        if (attribute is null)
+        {
+            return null;
+        }
+
+        return new RetryPolicyModel(
+            AttributeParser.GetConstructorInt32(attribute, 0) ?? 0,
+            AttributeParser.GetNamedInt32(attribute, "InitialDelayMilliseconds")
+                ?? RetryDefaults.InitialDelayMilliseconds,
+            AttributeParser.GetNamedInt32(attribute, "MaxDelayMilliseconds")
+                ?? RetryDefaults.MaxDelayMilliseconds);
+    }
+
+    private static bool IsValid(RetryPolicyModel retry) =>
+        retry.MaxAttempts > 0 &&
+        retry.InitialDelayMilliseconds >= 0 &&
+        retry.MaxDelayMilliseconds >= retry.InitialDelayMilliseconds;
+
+    /// <summary>
+    /// Mirrors the defaults declared on <c>NetPub.Contracts.Messaging.RetryAttribute</c>.
+    /// </summary>
+    private static class RetryDefaults
+    {
+        public const int InitialDelayMilliseconds = 200;
+
+        public const int MaxDelayMilliseconds = 30_000;
+    }
+
+    private static TransportKind GetTransportKind(INamedTypeSymbol symbol, ProviderKind provider)
+    {
+        if (provider == ProviderKind.InMemory)
+        {
+            return TransportKind.Memory;
+        }
+
+        return AttributeParser.GetInt32(symbol, NetPubTypes.TransportAttribute) switch
         {
             1 => TransportKind.Topic,
-            2 => TransportKind.Memory,
             _ => TransportKind.Queue
         };
-        return transport;
     }
 
     private static GenerationResult<SubscriberModel> CreateDiagnostic(

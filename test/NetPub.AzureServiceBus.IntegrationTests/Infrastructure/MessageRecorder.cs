@@ -14,6 +14,18 @@ public sealed class MessageRecorder
     private readonly ConcurrentDictionary<string, int> _handledCounts =
         new(StringComparer.Ordinal);
 
+    private readonly ConcurrentDictionary<string, int> _attempts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Counts an invocation of <paramref name="handler"/> for <paramref name="messageId"/> and returns
+    /// the attempt number, starting at one.
+    /// </summary>
+    public int CountAttempt(string handler, string messageId) =>
+        _attempts.AddOrUpdate($"{handler}|{messageId}", 1, static (_, attempts) => attempts + 1);
+
+    public int GetAttempts(string handler, string messageId) =>
+        _attempts.GetValueOrDefault($"{handler}|{messageId}");
+
     public void Record(string handler, string messageId, object message)
     {
         _handledCounts.AddOrUpdate(handler, 1, static (_, count) => count + 1);

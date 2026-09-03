@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        A class library that declares NetPub subscribers without hosting anything. The test
+        projects reference it to prove that its generated module is aggregated by their AddNetPub.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\..\src\NetPub.AzureServiceBus\NetPub.AzureServiceBus.csproj" />
+      <ProjectReference Include="..\..\src\NetPub.InMemory\NetPub.InMemory.csproj" />
+      <ProjectReference Include="..\..\src\NetPub.SourceGenerators\NetPub.SourceGenerators.csproj"
+                        OutputItemType="Analyzer"
+                        ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+</Project>

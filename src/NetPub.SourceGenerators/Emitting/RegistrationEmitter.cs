@@ -1,357 +1,442 @@
-using System;
 using System.Collections.Generic;
-using Microsoft.CodeAnalysis;
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 using NetPub.SourceGenerators.Models;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
+using static NetPub.SourceGenerators.Emitting.SyntaxBuilders;
 
 namespace NetPub.SourceGenerators.Emitting;
 
+/// <summary>
+/// Emits the aggregated <c>AddNetPub</c> entry point of an assembly together with the
+/// <c>NetPubBuilder</c> it configures. Both types are internal so that every project of a solution
+/// can carry its own copy without ambiguity; each copy wires the modules of the assemblies it sees.
+/// </summary>
 internal static class RegistrationEmitter
 {
-    private const string TypeName = "NetPubServiceCollectionExtensions";
+    public const string HintName = "NetPubServiceCollectionExtensions.g.cs";
 
-    private const string MethodName = "AddNetPub";
+    private const string Namespace = "NetPub";
+    private const string ExtensionsTypeName = "NetPubServiceCollectionExtensions";
+    private const string BuilderTypeName = "NetPubBuilder";
+    private const string AddNetPub = "AddNetPub";
 
-    public static SourceText Emit(
-        RegistrationModel azureModel,
-        RegistrationModel inMemoryModel)
+    private const string ServicesParameter = "services";
+    private const string ServicesField = "_services";
+    private const string ConfigureParameter = "configure";
+    private const string ConnectionStringParameter = "connectionString";
+    private const string AdministrationConnectionStringParameter = "administrationConnectionString";
+    private const string ConnectionFactoryParameter = "connectionFactory";
+    private const string BuilderParameter = "builder";
+    private const string NetPubParameter = "netPub";
+
+    private const string AzureConfiguredField = "_azureServiceBusConfigured";
+    private const string RabbitMqConfiguredField = "_rabbitMqConfigured";
+
+    public static SourceText Emit(ImmutableArray<ModuleReference> modules)
     {
-        var declaration = new DeclarationInfo(
-            "NetPub",
-            TypeName,
-            DeclarationKind.Class,
-            true);
+        var providers = ProviderSet.None;
+        foreach (var module in modules)
+        {
+            providers |= module.Providers;
+        }
 
-        var hasAzureRegistrations =
-            azureModel.Entities.Count > 0 || azureModel.Subscribers.Count > 0;
-        var hasInMemoryRegistrations = inMemoryModel.Subscribers.Count > 0;
+        return SourceFileFactory.Create(
+            Namespace,
+            CreateExtensions(providers),
+            CreateBuilder(modules, providers));
+    }
+
+    private static MemberDeclarationSyntax CreateExtensions(ProviderSet providers)
+    {
         var members = new List<MemberDeclarationSyntax>();
-
-        if (hasInMemoryRegistrations)
+        if (providers.Has(ProviderSet.InMemory))
         {
-            members.Add(CreateInMemoryOverload(inMemoryModel));
+            members.Add(CreateInMemoryOverload());
         }
 
-        if (hasAzureRegistrations)
+        var hasAzure = providers.Has(ProviderSet.AzureServiceBus);
+        var hasRabbitMq = providers.Has(ProviderSet.RabbitMq);
+        if (hasAzure && !hasRabbitMq)
         {
-            members.Add(CreateDefaultOverload());
-            members.Add(CreateConfigurableOverload());
-            members.Add(CreateAdministrationOverload());
-            members.Add(CreateFullOverload(azureModel, inMemoryModel));
+            members.AddRange(CreateAzureServiceBusOverloads());
+        }
+        else if (hasRabbitMq && !hasAzure)
+        {
+            members.AddRange(CreateRabbitMqOverloads());
         }
 
-        var typeDeclaration = ClassDeclaration(Identifier(TypeName))
-            .AddModifiers(
-                Token(SyntaxKind.PublicKeyword),
-                Token(SyntaxKind.StaticKeyword))
+        members.Add(CreateBuilderOverload());
+
+        return ClassDeclaration(Identifier(ExtensionsTypeName))
+            .AddModifiers(Token(SyntaxKind.InternalKeyword), Token(SyntaxKind.StaticKeyword))
             .AddMembers(members.ToArray());
-
-        return SourceFileFactory.Create(declaration, typeDeclaration);
     }
 
-    private static MemberDeclarationSyntax CreateInMemoryOverload(
-        RegistrationModel model)
+    // AddNetPub(): only the in-memory subscribers, no remote provider required.
+    private static MemberDeclarationSyntax CreateInMemoryOverload() =>
+        CreateAddNetPubMethod(ServicesOnly())
+            .WithBody(
+                Block(
+                    ExpressionStatement(
+                        Invoke(IdentifierName(BuilderTypeName), "AddInMemory", IdentifierName(ServicesParameter))),
+                    ReturnStatement(IdentifierName(ServicesParameter))));
+
+    private static IEnumerable<MemberDeclarationSyntax> CreateAzureServiceBusOverloads()
     {
-        var statements = new StatementSyntax[]
-        {
-            ExpressionStatement(CreateAddInMemoryInvocation(model)),
-            ExpressionStatement(CreateAddPublisherInvocation()),
-            ReturnStatement(IdentifierName("services"))
-        };
+        var configureType = SyntaxNames.Action(ProviderTypeNames.AzureServiceBus.Builder());
 
-        return CreateMethod(CreateServiceCollectionParameter())
-            .WithBody(Block(statements));
+        yield return CreateForwardingOverload(
+            ServicesOnly(Parameter(ConnectionStringParameter, StringType())),
+            IdentifierName(ConnectionStringParameter),
+            IdentifierName(ConnectionStringParameter),
+            EmptyStaticLambda());
+
+        yield return CreateForwardingOverload(
+            ServicesOnly(
+                Parameter(ConnectionStringParameter, StringType()),
+                Parameter(ConfigureParameter, configureType)),
+            IdentifierName(ConnectionStringParameter),
+            IdentifierName(ConnectionStringParameter),
+            IdentifierName(ConfigureParameter));
+
+        yield return CreateForwardingOverload(
+            ServicesOnly(
+                Parameter(ConnectionStringParameter, StringType()),
+                Parameter(AdministrationConnectionStringParameter, StringType())),
+            IdentifierName(ConnectionStringParameter),
+            IdentifierName(AdministrationConnectionStringParameter),
+            EmptyStaticLambda());
+
+        yield return CreateAddNetPubMethod(
+                ServicesOnly(
+                    Parameter(ConnectionStringParameter, StringType()),
+                    Parameter(AdministrationConnectionStringParameter, StringType()),
+                    Parameter(ConfigureParameter, configureType)))
+            .WithArrowBody(
+                CreateAddNetPubInvocation(
+                    ExpressionLambda(
+                        NetPubParameter,
+                        Invoke(
+                            IdentifierName(NetPubParameter),
+                            "UseAzureServiceBus",
+                            IdentifierName(ConnectionStringParameter),
+                            IdentifierName(AdministrationConnectionStringParameter),
+                            IdentifierName(ConfigureParameter)))));
     }
 
-    private static MemberDeclarationSyntax CreateDefaultOverload() =>
-        CreateForwardingOverload(
-            new[]
-            {
-                CreateServiceCollectionParameter(),
-                CreateConnectionStringParameter()
-            },
-            new[]
-            {
-                IdentifierName("services"),
-                IdentifierName("connectionString"),
-                IdentifierName("connectionString"),
-                CreateEmptyLambda("_")
-            });
-
-    private static MemberDeclarationSyntax CreateConfigurableOverload() =>
-        CreateForwardingOverload(
-            new[]
-            {
-                CreateServiceCollectionParameter(),
-                CreateConnectionStringParameter(),
-                CreateConfigureParameter()
-            },
-            new ExpressionSyntax[]
-            {
-                IdentifierName("services"),
-                IdentifierName("connectionString"),
-                IdentifierName("connectionString"),
-                IdentifierName("configure")
-            });
-
-    private static MemberDeclarationSyntax CreateAdministrationOverload() =>
-        CreateForwardingOverload(
-            new[]
-            {
-                CreateServiceCollectionParameter(),
-                CreateConnectionStringParameter(),
-                CreateAdministrationConnectionStringParameter()
-            },
-            new[]
-            {
-                IdentifierName("services"),
-                IdentifierName("connectionString"),
-                IdentifierName("administrationConnectionString"),
-                CreateEmptyLambda("_")
-            });
-
-    private static MemberDeclarationSyntax CreateFullOverload(
-        RegistrationModel azureModel,
-        RegistrationModel inMemoryModel)
+    private static IEnumerable<MemberDeclarationSyntax> CreateRabbitMqOverloads()
     {
-        var statements = new List<StatementSyntax>
-        {
-            ExpressionStatement(CreateAddAzureServiceBusInvocation(azureModel))
-        };
+        var configureType = SyntaxNames.Action(ProviderTypeNames.RabbitMq.Builder());
 
-        if (inMemoryModel.Subscribers.Count > 0)
-        {
-            statements.Add(
-                ExpressionStatement(CreateAddInMemoryInvocation(inMemoryModel)));
-        }
+        yield return CreateForwardingOverload(
+            ServicesOnly(Parameter(ConnectionStringParameter, StringType())),
+            IdentifierName(ConnectionStringParameter),
+            EmptyStaticLambda());
 
-        statements.Add(ExpressionStatement(CreateAddPublisherInvocation()));
-        statements.Add(ReturnStatement(IdentifierName("services")));
-
-        return CreateMethod(
-                CreateServiceCollectionParameter(),
-                CreateConnectionStringParameter(),
-                CreateAdministrationConnectionStringParameter(),
-                CreateConfigureParameter())
-            .WithBody(Block(statements));
+        yield return CreateAddNetPubMethod(
+                ServicesOnly(
+                    Parameter(ConnectionStringParameter, StringType()),
+                    Parameter(ConfigureParameter, configureType)))
+            .WithArrowBody(
+                CreateAddNetPubInvocation(
+                    ExpressionLambda(
+                        NetPubParameter,
+                        Invoke(
+                            IdentifierName(NetPubParameter),
+                            "UseRabbitMq",
+                            IdentifierName(ConnectionStringParameter),
+                            IdentifierName(ConfigureParameter)))));
     }
+
+    // AddNetPub(Action<NetPubBuilder>): the entry point every other overload forwards to.
+    private static MemberDeclarationSyntax CreateBuilderOverload() =>
+        CreateAddNetPubMethod(
+                ServicesOnly(Parameter(ConfigureParameter, SyntaxNames.Action(IdentifierName(BuilderTypeName)))))
+            .WithBody(
+                Block(
+                    LocalDeclarationStatement(
+                        VariableDeclaration(IdentifierName("var"))
+                            .AddVariables(
+                                VariableDeclarator(Identifier(BuilderParameter))
+                                    .WithInitializer(
+                                        EqualsValueClause(
+                                            ObjectCreationExpression(IdentifierName(BuilderTypeName))
+                                                .WithArgumentList(Arguments(IdentifierName(ServicesParameter))))))),
+                    ExpressionStatement(
+                        InvocationExpression(IdentifierName(ConfigureParameter))
+                            .WithArgumentList(Arguments(IdentifierName(BuilderParameter)))),
+                    ExpressionStatement(Invoke(IdentifierName(BuilderParameter), "Complete")),
+                    ReturnStatement(IdentifierName(ServicesParameter))));
 
     private static MemberDeclarationSyntax CreateForwardingOverload(
         ParameterSyntax[] parameters,
-        ExpressionSyntax[] arguments) =>
-        CreateMethod(parameters)
-            .WithExpressionBody(
-                ArrowExpressionClause(
-                    InvocationExpression(IdentifierName(MethodName))
-                        .WithArgumentList(
-                            ArgumentList(
-                                SeparatedList(Array.ConvertAll(arguments, Argument))))))
-            .WithSemicolonToken(Token(SyntaxKind.SemicolonToken));
-
-    private static MethodDeclarationSyntax CreateMethod(params ParameterSyntax[] parameters) =>
-        MethodDeclaration(ServiceCollectionType, Identifier(MethodName))
-            .AddModifiers(
-                Token(SyntaxKind.PublicKeyword),
-                Token(SyntaxKind.StaticKeyword))
-            .WithParameterList(ParameterList(SeparatedList(parameters)));
-
-    private static ParameterSyntax CreateServiceCollectionParameter() =>
-        Parameter(Identifier("services"))
-            .AddModifiers(Token(SyntaxKind.ThisKeyword))
-            .WithType(ServiceCollectionType);
-
-    private static ParameterSyntax CreateConnectionStringParameter() =>
-        Parameter(Identifier("connectionString"))
-            .WithType(PredefinedType(Token(SyntaxKind.StringKeyword)));
-
-    private static ParameterSyntax CreateAdministrationConnectionStringParameter() =>
-        Parameter(Identifier("administrationConnectionString"))
-            .WithType(PredefinedType(Token(SyntaxKind.StringKeyword)));
-
-    private static ParameterSyntax CreateConfigureParameter() =>
-        Parameter(Identifier("configure"))
-            .WithType(
-                SyntaxNames.GenericType(
-                    "System",
-                    "Action",
-                    SyntaxNames.Type(
-                        NetPubTypes.ConfigurationNamespace,
-                        "AzureServiceBusConfigurationBuilder")));
-
-    private static ExpressionSyntax CreateAddAzureServiceBusInvocation(
-        RegistrationModel model) =>
-        InvocationExpression(
-                MemberAccessExpression(
-                    SyntaxKind.SimpleMemberAccessExpression,
-                    SyntaxNames.Type(
-                        NetPubTypes.AzureServiceBusNamespace,
-                        "DependencyInjectionExtensions"),
-                    IdentifierName("AddAzureServiceBus")))
-            .WithArgumentList(
-                ArgumentList(
-                    SeparatedList(
-                        new[]
-                        {
-                            Argument(IdentifierName("services")),
-                            Argument(IdentifierName("connectionString")),
-                            Argument(IdentifierName("administrationConnectionString")),
-                            Argument(
-                                SimpleLambdaExpression(Parameter(Identifier("builder")))
-                                    .WithBlock(Block(CreateRegistrationStatements(model))))
-                        })));
-
-    private static ExpressionSyntax CreateAddInMemoryInvocation(
-        RegistrationModel model) =>
-        InvocationExpression(
-                MemberAccessExpression(
-                    SyntaxKind.SimpleMemberAccessExpression,
-                    SyntaxNames.Type(
-                        NetPubTypes.InMemoryNamespace,
-                        "DependencyInjectionExtensions"),
-                    IdentifierName("AddInMemory")))
-            .WithArgumentList(
-                ArgumentList(
-                    SeparatedList(
-                        new[]
-                        {
-                            Argument(IdentifierName("services")),
-                            Argument(
-                                SimpleLambdaExpression(Parameter(Identifier("builder")))
-                                    .WithBlock(
-                                        Block(CreateInMemoryRegistrationStatements(model))))
-                        })));
-
-    private static ExpressionSyntax CreateAddPublisherInvocation() =>
-        InvocationExpression(
-                MemberAccessExpression(
-                    SyntaxKind.SimpleMemberAccessExpression,
-                    SyntaxNames.Type(
-                        NetPubTypes.PublishingNamespace,
-                        "DependencyInjectionExtensions"),
-                    IdentifierName("AddPublisher")))
-            .WithArgumentList(
-                ArgumentList(
-                    SingletonSeparatedList(Argument(IdentifierName("services")))));
-
-    private static IEnumerable<StatementSyntax> CreateRegistrationStatements(
-        RegistrationModel model)
+        params ExpressionSyntax[] forwardedArguments)
     {
-        foreach (var entity in model.Entities)
-        {
-            yield return CreateEntityStatement(entity);
-        }
+        var arguments = new ExpressionSyntax[forwardedArguments.Length + 1];
+        arguments[0] = IdentifierName(ServicesParameter);
+        forwardedArguments.CopyTo(arguments, 1);
 
-        var subscriptionsBySubscriberType = CreateSubscriptionLookup(model);
-        foreach (var subscriber in model.Subscribers)
-        {
-            yield return CreateSubscriberStatement(subscriber, subscriptionsBySubscriberType);
-        }
-
-        yield return ExpressionStatement(
-            InvocationExpression(IdentifierName("configure"))
-                .WithArgumentList(
-                    ArgumentList(SingletonSeparatedList(Argument(IdentifierName("builder"))))));
+        return CreateAddNetPubMethod(parameters)
+            .WithArrowBody(InvocationExpression(IdentifierName(AddNetPub)).WithArgumentList(Arguments(arguments)));
     }
 
-    private static IEnumerable<StatementSyntax> CreateInMemoryRegistrationStatements(
-        RegistrationModel model)
+    private static InvocationExpressionSyntax CreateAddNetPubInvocation(ExpressionSyntax configure) =>
+        InvocationExpression(IdentifierName(AddNetPub))
+            .WithArgumentList(Arguments(IdentifierName(ServicesParameter), configure));
+
+    private static MethodDeclarationSyntax CreateAddNetPubMethod(ParameterSyntax[] parameters) =>
+        PublicStaticMethod(SyntaxNames.ServiceCollection, AddNetPub, parameters);
+
+    private static ParameterSyntax[] ServicesOnly(params ParameterSyntax[] others)
     {
-        foreach (var subscriber in model.Subscribers)
+        var parameters = new ParameterSyntax[others.Length + 1];
+        parameters[0] = ThisParameter(ServicesParameter, SyntaxNames.ServiceCollection);
+        others.CopyTo(parameters, 1);
+
+        return parameters;
+    }
+
+    private static MemberDeclarationSyntax CreateBuilder(
+        ImmutableArray<ModuleReference> modules,
+        ProviderSet providers)
+    {
+        var members = new List<MemberDeclarationSyntax>
         {
-            yield return CreateBuilderStatement(
-                "AddSubscriber",
-                subscriber.SubscriberType,
-                null);
+            CreateField(ServicesField, SyntaxNames.ServiceCollection, isReadOnly: true),
+        };
+
+        if (providers.Has(ProviderSet.AzureServiceBus))
+        {
+            members.Add(CreateField(AzureConfiguredField, BoolType(), isReadOnly: false));
         }
+
+        if (providers.Has(ProviderSet.RabbitMq))
+        {
+            members.Add(CreateField(RabbitMqConfiguredField, BoolType(), isReadOnly: false));
+        }
+
+        members.Add(CreateBuilderConstructor());
+
+        if (providers.Has(ProviderSet.AzureServiceBus))
+        {
+            members.AddRange(CreateUseAzureServiceBus(modules));
+        }
+
+        if (providers.Has(ProviderSet.RabbitMq))
+        {
+            members.AddRange(CreateUseRabbitMq(modules));
+        }
+
+        members.Add(CreateComplete(providers));
+
+        if (providers.Has(ProviderSet.InMemory))
+        {
+            members.Add(CreateAddInMemory(modules));
+        }
+
+        return ClassDeclaration(Identifier(BuilderTypeName))
+            .AddModifiers(Token(SyntaxKind.InternalKeyword), Token(SyntaxKind.SealedKeyword))
+            .AddMembers(members.ToArray());
     }
 
-    private static StatementSyntax CreateEntityStatement(EntityRegistration entity) =>
-        CreateBuilderStatement(
-            entity.Transport == TransportKind.Topic ? "AddTopic" : "AddQueue",
-            entity.MessageType,
-            entity.ConfigurationType is null
-                ? CreateEmptyLambda("_")
-                : CreateConfigureLambda(entity.ConfigurationType));
+    private static MemberDeclarationSyntax CreateBuilderConstructor() =>
+        ConstructorDeclaration(Identifier(BuilderTypeName))
+            .AddModifiers(Token(SyntaxKind.InternalKeyword))
+            .WithParameterList(
+                ParameterList(SingletonSeparatedList(Parameter(ServicesParameter, SyntaxNames.ServiceCollection))))
+            .WithBody(
+                Block(
+                    ExpressionStatement(
+                        AssignmentExpression(
+                            SyntaxKind.SimpleAssignmentExpression,
+                            IdentifierName(ServicesField),
+                            IdentifierName(ServicesParameter)))));
 
-    private static StatementSyntax CreateSubscriberStatement(
-        SubscriberRegistration subscriber,
-        IReadOnlyDictionary<string, string> subscriptionsBySubscriberType) =>
-        CreateBuilderStatement(
-            "AddSubscriber",
-            subscriber.SubscriberType,
-            GetSubscriptionArgument(subscriber, subscriptionsBySubscriberType));
-
-    private static ExpressionSyntax? GetSubscriptionArgument(
-        SubscriberRegistration subscriber,
-        IReadOnlyDictionary<string, string> subscriptionsBySubscriberType) =>
-        subscriber.Transport == TransportKind.Topic &&
-        subscriptionsBySubscriberType.TryGetValue(
-            subscriber.SubscriberType,
-            out var configurationType)
-            ? CreateConfigureLambda(configurationType)
-            : null;
-
-    private static StatementSyntax CreateBuilderStatement(
-        string methodName,
-        string typeArgument,
-        ExpressionSyntax? argument)
+    private static IEnumerable<MemberDeclarationSyntax> CreateUseAzureServiceBus(
+        ImmutableArray<ModuleReference> modules)
     {
-        var invocation = InvocationExpression(
-            MemberAccessExpression(
-                SyntaxKind.SimpleMemberAccessExpression,
-                IdentifierName("builder"),
-                GenericName(Identifier(methodName))
-                    .WithTypeArgumentList(
-                        TypeArgumentList(
-                            SingletonSeparatedList(
-                                SyntaxNames.FromDisplayString(typeArgument))))));
+        var providerTypes = ProviderTypeNames.AzureServiceBus;
+        var configureType = SyntaxNames.Action(providerTypes.Builder());
 
-        return ExpressionStatement(
-            argument is null
-                ? invocation
-                : invocation.WithArgumentList(
-                    ArgumentList(SingletonSeparatedList(Argument(argument)))));
-    }
-
-    private static ExpressionSyntax CreateConfigureLambda(string configurationType) =>
-        SimpleLambdaExpression(Parameter(Identifier("options")))
-            .WithExpressionBody(
-                InvocationExpression(
-                        MemberAccessExpression(
-                            SyntaxKind.SimpleMemberAccessExpression,
-                            ObjectCreationExpression(
-                                    SyntaxNames.FromDisplayString(configurationType))
-                                .WithArgumentList(ArgumentList()),
-                            IdentifierName("Configure")))
+        yield return PublicMethod(
+                IdentifierName(BuilderTypeName),
+                "UseAzureServiceBus",
+                Parameter(ConnectionStringParameter, StringType()),
+                OptionalParameter(ConfigureParameter, configureType))
+            .WithArrowBody(
+                InvocationExpression(IdentifierName("UseAzureServiceBus"))
                     .WithArgumentList(
-                        ArgumentList(
-                            SingletonSeparatedList(Argument(IdentifierName("options"))))));
+                        Arguments(
+                            IdentifierName(ConnectionStringParameter),
+                            IdentifierName(ConnectionStringParameter),
+                            IdentifierName(ConfigureParameter))));
 
-    private static ExpressionSyntax CreateEmptyLambda(string parameterName) =>
-        SimpleLambdaExpression(Parameter(Identifier(parameterName)))
+        yield return PublicMethod(
+                IdentifierName(BuilderTypeName),
+                "UseAzureServiceBus",
+                Parameter(ConnectionStringParameter, StringType()),
+                Parameter(AdministrationConnectionStringParameter, StringType()),
+                OptionalParameter(ConfigureParameter, configureType))
+            .WithBody(
+                CreateUseProviderBody(
+                    AzureConfiguredField,
+                    Invoke(
+                        SyntaxNames.Type(NetPubTypes.AzureServiceBusNamespace, "DependencyInjectionExtensions"),
+                        "AddAzureServiceBus",
+                        IdentifierName(ServicesField),
+                        IdentifierName(ConnectionStringParameter),
+                        IdentifierName(AdministrationConnectionStringParameter),
+                        CreateModulesLambda(modules, ProviderSet.AzureServiceBus, providerTypes, invokeConfigure: true))));
+    }
+
+    private static IEnumerable<MemberDeclarationSyntax> CreateUseRabbitMq(
+        ImmutableArray<ModuleReference> modules)
+    {
+        var providerTypes = ProviderTypeNames.RabbitMq;
+        var configureType = SyntaxNames.Action(providerTypes.Builder());
+        var connectionFactoryType = SyntaxNames.Type(NetPubTypes.RabbitMqClientNamespace, "IConnectionFactory");
+
+        yield return PublicMethod(
+                IdentifierName(BuilderTypeName),
+                "UseRabbitMq",
+                Parameter(ConnectionStringParameter, StringType()),
+                OptionalParameter(ConfigureParameter, configureType))
+            .WithBody(
+                CreateUseProviderBody(
+                    RabbitMqConfiguredField,
+                    CreateAddRabbitMqInvocation(modules, providerTypes, IdentifierName(ConnectionStringParameter))));
+
+        yield return PublicMethod(
+                IdentifierName(BuilderTypeName),
+                "UseRabbitMq",
+                Parameter(ConnectionFactoryParameter, connectionFactoryType),
+                OptionalParameter(ConfigureParameter, configureType))
+            .WithBody(
+                CreateUseProviderBody(
+                    RabbitMqConfiguredField,
+                    CreateAddRabbitMqInvocation(modules, providerTypes, IdentifierName(ConnectionFactoryParameter))));
+    }
+
+    private static InvocationExpressionSyntax CreateAddRabbitMqInvocation(
+        ImmutableArray<ModuleReference> modules,
+        ProviderTypeNames providerTypes,
+        ExpressionSyntax connectionArgument) =>
+        Invoke(
+            SyntaxNames.Type(NetPubTypes.RabbitMqNamespace, "DependencyInjectionExtensions"),
+            "AddRabbitMq",
+            IdentifierName(ServicesField),
+            connectionArgument,
+            CreateModulesLambda(modules, ProviderSet.RabbitMq, providerTypes, invokeConfigure: true));
+
+    private static BlockSyntax CreateUseProviderBody(
+        string configuredField,
+        InvocationExpressionSyntax registration) =>
+        Block(
+            ExpressionStatement(
+                AssignmentExpression(
+                    SyntaxKind.SimpleAssignmentExpression,
+                    IdentifierName(configuredField),
+                    LiteralExpression(SyntaxKind.TrueLiteralExpression))),
+            ExpressionStatement(registration),
+            ReturnStatement(ThisExpression()));
+
+    // Complete() runs after the user's configure callback: it rejects forgotten remote providers
+    // and registers the in-memory subscribers, which need no user input.
+    private static MemberDeclarationSyntax CreateComplete(ProviderSet providers)
+    {
+        var statements = new List<StatementSyntax>();
+        if (providers.Has(ProviderSet.AzureServiceBus))
+        {
+            statements.Add(CreateMissingProviderGuard(
+                AzureConfiguredField,
+                "Azure Service Bus subscribers are declared but UseAzureServiceBus was not called on the NetPub builder."));
+        }
+
+        if (providers.Has(ProviderSet.RabbitMq))
+        {
+            statements.Add(CreateMissingProviderGuard(
+                RabbitMqConfiguredField,
+                "RabbitMQ subscribers are declared but UseRabbitMq was not called on the NetPub builder."));
+        }
+
+        if (providers.Has(ProviderSet.InMemory))
+        {
+            statements.Add(
+                ExpressionStatement(Invoke(IdentifierName(BuilderTypeName), "AddInMemory", IdentifierName(ServicesField))));
+        }
+
+        return MethodDeclaration(PredefinedType(Token(SyntaxKind.VoidKeyword)), Identifier("Complete"))
+            .AddModifiers(Token(SyntaxKind.InternalKeyword))
+            .WithBody(Block(statements));
+    }
+
+    private static StatementSyntax CreateMissingProviderGuard(string configuredField, string message) =>
+        IfStatement(
+            PrefixUnaryExpression(SyntaxKind.LogicalNotExpression, IdentifierName(configuredField)),
+            Block(ThrowInvalidOperation(message)));
+
+    private static MemberDeclarationSyntax CreateAddInMemory(ImmutableArray<ModuleReference> modules) =>
+        MethodDeclaration(PredefinedType(Token(SyntaxKind.VoidKeyword)), Identifier("AddInMemory"))
+            .AddModifiers(Token(SyntaxKind.InternalKeyword), Token(SyntaxKind.StaticKeyword))
+            .WithParameterList(
+                ParameterList(SingletonSeparatedList(Parameter(ServicesParameter, SyntaxNames.ServiceCollection))))
+            .WithBody(
+                Block(
+                    ExpressionStatement(
+                        Invoke(
+                            SyntaxNames.Type(NetPubTypes.InMemoryNamespace, "DependencyInjectionExtensions"),
+                            "AddInMemory",
+                            IdentifierName(ServicesParameter),
+                            CreateModulesLambda(modules, ProviderSet.InMemory, ProviderTypeNames.InMemory, invokeConfigure: false)))));
+
+    /// <summary>
+    /// <c>builder =&gt; { Module1.ConfigureX(builder); Module2.ConfigureX(builder); configure?.Invoke(builder); }</c>
+    /// </summary>
+    private static ExpressionSyntax CreateModulesLambda(
+        ImmutableArray<ModuleReference> modules,
+        ProviderSet provider,
+        ProviderTypeNames providerTypes,
+        bool invokeConfigure)
+    {
+        var statements = new List<StatementSyntax>();
+        foreach (var module in modules)
+        {
+            if (module.Providers.Has(provider))
+            {
+                statements.Add(
+                    ExpressionStatement(
+                        Invoke(
+                            SyntaxNames.FromDisplayString(module.FullyQualifiedTypeName),
+                            providerTypes.ConfigureMethodName,
+                            IdentifierName(BuilderParameter))));
+            }
+        }
+
+        if (invokeConfigure)
+        {
+            statements.Add(InvokeIfNotNull(ConfigureParameter, BuilderParameter));
+        }
+
+        return BlockLambda(BuilderParameter, statements);
+    }
+
+    private static MemberDeclarationSyntax CreateField(string name, TypeSyntax type, bool isReadOnly)
+    {
+        var field = FieldDeclaration(VariableDeclaration(type).AddVariables(VariableDeclarator(Identifier(name))))
+            .AddModifiers(Token(SyntaxKind.PrivateKeyword));
+
+        return isReadOnly ? field.AddModifiers(Token(SyntaxKind.ReadOnlyKeyword)) : field;
+    }
+
+    private static ExpressionSyntax EmptyStaticLambda() =>
+        SimpleLambdaExpression(SyntaxFactory.Parameter(Identifier("_")))
             .WithModifiers(TokenList(Token(SyntaxKind.StaticKeyword)))
             .WithBlock(Block());
 
-    private static IReadOnlyDictionary<string, string> CreateSubscriptionLookup(
-        RegistrationModel model)
-    {
-        var subscriptionsBySubscriberType = new Dictionary<string, string>(
-            System.StringComparer.Ordinal);
+    private static TypeSyntax StringType() => PredefinedType(Token(SyntaxKind.StringKeyword));
 
-        foreach (var subscription in model.Subscriptions)
-        {
-            subscriptionsBySubscriberType[subscription.SubscriberType] =
-                subscription.ConfigurationType;
-        }
-
-        return subscriptionsBySubscriberType;
-    }
-
-    private static NameSyntax ServiceCollectionType =>
-        SyntaxNames.Type(
-            "Microsoft.Extensions.DependencyInjection",
-            "IServiceCollection");
+    private static TypeSyntax BoolType() => PredefinedType(Token(SyntaxKind.BoolKeyword));
 }

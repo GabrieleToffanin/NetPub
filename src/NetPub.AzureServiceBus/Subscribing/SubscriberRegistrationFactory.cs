@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Azure.Messaging.ServiceBus.Administration;
 using NetPub.Contracts.Messaging;
 using NetPub.Contracts.Shared;
@@ -10,6 +11,7 @@ namespace NetPub.AzureServiceBus.Subscribing;
 public static class SubscriberRegistrationFactory
 {
     public static ISubscriberConfiguration Create<TMessage, TPayload>(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
         Type subscriberType,
         SubscriberTransport transport,
         CreateSubscriptionOptions? subscriptionConfiguration,
@@ -21,7 +23,7 @@ public static class SubscriberRegistrationFactory
         return transport switch
         {
             SubscriberTransport.Queue =>
-                new TypedQueueSubscriberRegistration<TMessage, TPayload>(subscriberType),
+                new TypedQueueSubscriberRegistration<TMessage, TPayload>(subscriberType, subscriberCount),
             SubscriberTransport.Topic when subscriptionConfiguration is not null =>
                 new TypedTopicSubscriberRegistration<TMessage, TPayload>(
                     subscriberType,

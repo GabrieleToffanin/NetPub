@@ -19,12 +19,19 @@ internal static class SourceFileFactory
             : FileScopedNamespaceDeclaration(ParseName(declaration.Namespace))
                 .AddMembers(typeDeclaration);
 
-        return CompilationUnit()
-            .AddMembers(member)
+        return Create(CompilationUnit().AddMembers(member));
+    }
+
+    public static SourceText Create(string @namespace, params MemberDeclarationSyntax[] members) =>
+        Create(
+            CompilationUnit()
+                .AddMembers(FileScopedNamespaceDeclaration(ParseName(@namespace)).AddMembers(members)));
+
+    public static SourceText Create(CompilationUnitSyntax compilationUnit) =>
+        compilationUnit
             .NormalizeWhitespace()
             .WithLeadingTrivia(CreateHeader())
             .GetText(Encoding.UTF8);
-    }
 
     private static SyntaxTriviaList CreateHeader() =>
         TriviaList(

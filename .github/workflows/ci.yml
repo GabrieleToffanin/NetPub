@@ -14,11 +14,12 @@ env:
   DOTNET_VERSION: 10.0.x
   UNIT_TEST_PROJECT: test/NetPub.AzureServiceBus.Tests/NetPub.AzureServiceBus.Tests.csproj
   INTEGRATION_TEST_PROJECT: test/NetPub.AzureServiceBus.IntegrationTests/NetPub.AzureServiceBus.IntegrationTests.csproj
+  RABBITMQ_INTEGRATION_TEST_PROJECT: test/NetPub.RabbitMq.IntegrationTests/NetPub.RabbitMq.IntegrationTests.csproj
 
 jobs:
   build-and-test:
-    # The integration suite starts the Azure Service Bus emulator and SQL Server through
-    # Testcontainers, so the runner must expose a Docker daemon.
+    # The integration suites start the Azure Service Bus emulator (with SQL Server) and a
+    # RabbitMQ broker through Testcontainers, so the runner must expose a Docker daemon.
     runs-on: ubuntu-latest
 
     steps:
@@ -43,9 +44,16 @@ jobs:
           --no-build
           --no-restore
 
-      - name: Integration tests
+      - name: Integration tests (Azure Service Bus)
         run: >
           dotnet test "$INTEGRATION_TEST_PROJECT"
+          --configuration Release
+          --no-build
+          --no-restore
+
+      - name: Integration tests (RabbitMQ)
+        run: >
+          dotnet test "$RABBITMQ_INTEGRATION_TEST_PROJECT"
           --configuration Release
           --no-build
           --no-restore

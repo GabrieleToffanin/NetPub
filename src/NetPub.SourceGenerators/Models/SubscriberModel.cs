@@ -6,4 +6,5 @@ internal sealed record SubscriberModel(
     string PayloadType,
     TransportKind Transport,
     ProviderKind Provider,
-    int SubscriberCount);
+    int SubscriberCount,
+    RetryPolicyModel? Retry);

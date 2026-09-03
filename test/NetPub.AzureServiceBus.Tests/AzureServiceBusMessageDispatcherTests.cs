@@ -326,6 +326,117 @@ public sealed class AzureServiceBusMessageDispatcherTests
         await dispatcher.StopAsync(CancellationToken.None);
     }
 
+    [Fact]
+    public async Task ProcessorCallback_ShouldRetryAndDeadLetterWhenRetryPolicyIsExhausted()
+    {
+        var services = new ServiceCollection();
+        services.AddAzureServiceBus(
+            ConnectionString,
+            builder =>
+            {
+                builder.AddQueue<SampleMessage, SamplePayload>(options => options.Name = "sample-queue");
+                builder.AddQueueSubscriber<SampleMessage, SamplePayload, RetryingThrowingSubscriber>();
+            });
+
+        var configuration = services
+            .Single(descriptor => descriptor.ServiceType == typeof(AzureServiceBusConfiguration))
+            .ImplementationInstance as AzureServiceBusConfiguration;
+        Assert.NotNull(configuration);
+        Assert.Equal(3, configuration.RetryPoliciesBySubscriberType[typeof(RetryingThrowingSubscriber)].MaxAttempts);
+
+        var subscriber = new RetryingThrowingSubscriber();
+        await using var client = new RecordingServiceBusClient();
+        var dispatcher = new AzureServiceBusMessageDispatcher(
+            client,
+            configuration,
+            new TestScopeFactory(subscriber));
+
+        await dispatcher.StartAsync(CancellationToken.None);
+
+        var args = new TrackingProcessMessageEventArgs(
+            CreateMessage(new SampleMessage("message-id", "test", new SamplePayload())),
+            CancellationToken.None);
+
+        await client.Processors.Single().RaiseMessageAsync(args);
+
+        Assert.Equal(3, subscriber.Attempts);
+        Assert.Equal(0, args.CompleteCalls);
+        Assert.Equal(0, args.AbandonCalls);
+        Assert.Equal(1, args.DeadLetterCalls);
+        Assert.Equal("RetryExhausted", args.DeadLetterReason);
+        Assert.Equal("Subscriber failed.", args.DeadLetterDescription);
+
+        await dispatcher.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ProcessorCallback_ShouldCompleteMessageWhenRetrySucceeds()
+    {
+        var services = new ServiceCollection();
+        services.AddAzureServiceBus(
+            ConnectionString,
+            builder =>
+            {
+                builder.AddQueue<SampleMessage, SamplePayload>(options => options.Name = "sample-queue");
+                builder.AddQueueSubscriber<SampleMessage, SamplePayload, RetryingThrowingSubscriber>();
+            });
+
+        var configuration = services
+            .Single(descriptor => descriptor.ServiceType == typeof(AzureServiceBusConfiguration))
+            .ImplementationInstance as AzureServiceBusConfiguration;
+        Assert.NotNull(configuration);
+
+        var subscriber = new RetryingThrowingSubscriber { FailuresBeforeSuccess = 2 };
+        await using var client = new RecordingServiceBusClient();
+        var dispatcher = new AzureServiceBusMessageDispatcher(
+            client,
+            configuration,
+            new TestScopeFactory(subscriber));
+
+        await dispatcher.StartAsync(CancellationToken.None);
+
+        var args = new TrackingProcessMessageEventArgs(
+            CreateMessage(new SampleMessage("message-id", "test", new SamplePayload())),
+            CancellationToken.None);
+
+        await client.Processors.Single().RaiseMessageAsync(args);
+
+        Assert.Equal(3, subscriber.Attempts);
+        Assert.Equal(1, args.CompleteCalls);
+        Assert.Equal(0, args.DeadLetterCalls);
+
+        await dispatcher.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task StartAsync_ShouldConfigureQueueProcessorParallelismFromSubscriberCount()
+    {
+        var services = new ServiceCollection();
+        services.AddAzureServiceBus(
+            ConnectionString,
+            builder =>
+            {
+                builder.AddQueue<SampleMessage, SamplePayload>(options => options.Name = "sample-queue");
+                builder.AddQueueSubscriber<SampleMessage, SamplePayload, SampleSubscriber>(4);
+            });
+
+        var configuration = services
+            .Single(descriptor => descriptor.ServiceType == typeof(AzureServiceBusConfiguration))
+            .ImplementationInstance as AzureServiceBusConfiguration;
+        Assert.NotNull(configuration);
+
+        await using var client = new RecordingServiceBusClient();
+        var dispatcher = new AzureServiceBusMessageDispatcher(client, configuration, new TestScopeFactory());
+
+        await dispatcher.StartAsync(CancellationToken.None);
+
+        var processor = Assert.Single(client.Processors);
+        Assert.Equal(4, processor.MaxConcurrentCalls);
+        Assert.Equal(4, processor.PrefetchCount);
+
+        await dispatcher.StopAsync(CancellationToken.None);
+    }
+
     private static AzureServiceBusMessageDispatcher CreateDispatcher(
         ServiceBusClient client,
         TestScopeFactory scopeFactory) =>
@@ -371,6 +482,23 @@ public sealed class AzureServiceBusMessageDispatcherTests
             SampleMessage message,
             CancellationToken cancellationToken = default) =>
             ValueTask.FromException(new InvalidOperationException("Subscriber failed."));
+    }
+
+    private sealed class RetryingThrowingSubscriber : ISubscriber<SampleMessage, SamplePayload>
+    {
+        public int FailuresBeforeSuccess { get; init; } = int.MaxValue;
+
+        public int Attempts { get; private set; }
+
+        public static NetPub.Contracts.Resilience.RetryPolicy? GetRetryPolicy() =>
+            new(3, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(2));
+
+        public ValueTask HandleAsync(
+            SampleMessage message,
+            CancellationToken cancellationToken = default) =>
+            ++Attempts <= FailuresBeforeSuccess
+                ? ValueTask.FromException(new InvalidOperationException("Subscriber failed."))
+                : ValueTask.CompletedTask;
     }
 
     private sealed class TestScopeFactory(
@@ -507,6 +635,12 @@ public sealed class AzureServiceBusMessageDispatcherTests
 
         public int AbandonCalls { get; private set; }
 
+        public int DeadLetterCalls { get; private set; }
+
+        public string? DeadLetterReason { get; private set; }
+
+        public string? DeadLetterDescription { get; private set; }
+
         public CancellationToken CompleteCancellationToken { get; private set; }
 
         public CancellationToken AbandonCancellationToken { get; private set; }
@@ -527,6 +661,18 @@ public sealed class AzureServiceBusMessageDispatcherTests
         {
             AbandonCalls++;
             AbandonCancellationToken = cancellationToken;
+            return Task.CompletedTask;
+        }
+
+        public override Task DeadLetterMessageAsync(
+            ServiceBusReceivedMessage message,
+            string deadLetterReason,
+            string? deadLetterErrorDescription,
+            CancellationToken cancellationToken)
+        {
+            DeadLetterCalls++;
+            DeadLetterReason = deadLetterReason;
+            DeadLetterDescription = deadLetterErrorDescription;
             return Task.CompletedTask;
         }
     }

@@ -1,108 +1,81 @@
-﻿using Azure.Messaging.ServiceBus.Administration;
+using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using Azure.Messaging.ServiceBus.Administration;
 using NetPub.AzureServiceBus.Subscribing;
 using NetPub.Contracts.Messaging;
+using NetPub.Contracts.Resilience;
+using NetPub.Contracts.Serialization;
 using NetPub.Contracts.Shared;
 
 namespace NetPub.AzureServiceBus.Configuration;
 
-public sealed record AzureServiceBusConfigurationBuilder
+/// <summary>
+/// Collects queues, topics and subscribers and validates them into an
+/// <see cref="AzureServiceBusConfiguration"/>.
+/// </summary>
+/// <remarks>
+/// Entities registered through <see cref="AddQueue{TMessage}"/> and <see cref="AddTopic{TMessage}"/>
+/// are explicit and win over the defaults requested by <see cref="EnsureQueue{TMessage}"/> and
+/// <see cref="EnsureTopic{TMessage}"/>, regardless of the registration order. This lets several
+/// generated modules contribute to the same builder without conflicts.
+/// </remarks>
+public sealed class AzureServiceBusConfigurationBuilder
 {
-    private readonly AzureServiceBusConfiguration _azureServiceBusConfiguration = new();
-    private readonly IList<CreateQueueOptions> _queueConfigurations = new List<CreateQueueOptions>();
-    private readonly IList<CreateTopicOptions> _topicConfigurations = new List<CreateTopicOptions>();
-    private readonly IList<CreateSubscriptionOptions> _subscriptionConfigurations =
-        new List<CreateSubscriptionOptions>();
-    private readonly IList<ISubscriberConfiguration> _subscriberConfigurations =
-        new List<ISubscriberConfiguration>();
-    private readonly IDictionary<Type, CreateSubscriptionOptions>
-        _topicSubscriptionsByMessageType = new Dictionary<Type, CreateSubscriptionOptions>();
-    private readonly IDictionary<Type, string> _queueNamesByMessageType =
-        new Dictionary<Type, string>();
-    private readonly IDictionary<Type, string> _topicNamesByMessageType =
-        new Dictionary<Type, string>();
+    private const DynamicallyAccessedMemberTypes SubscriberMembers =
+        DynamicallyAccessedMemberTypes.PublicConstructors;
 
-    public void AddQueue<TMessage, TPayload>(
-        Action<CreateQueueOptions> queueConfiguration)
+    private readonly Dictionary<Type, CreateQueueOptions> _queuesByMessageType = [];
+    private readonly Dictionary<Type, CreateTopicOptions> _topicsByMessageType = [];
+    private readonly HashSet<Type> _defaultQueueMessageTypes = [];
+    private readonly HashSet<Type> _defaultTopicMessageTypes = [];
+    private readonly Dictionary<Type, CreateSubscriptionOptions> _subscriptionsByMessageType = [];
+    private readonly List<ISubscriberConfiguration> _subscribers = [];
+    private readonly Dictionary<Type, RetryPolicy> _retryPoliciesBySubscriberType = [];
+    private JsonSerializerOptions _serializerOptions = MessageSerializer.DefaultOptions;
+
+    public void AddQueue<TMessage, TPayload>(Action<CreateQueueOptions> configure)
         where TMessage : Message<TPayload> =>
-        AddQueue(typeof(TMessage), queueConfiguration);
+        AddQueue(typeof(TMessage), configure);
 
-    public void AddQueue<TMessage>(
-        Action<CreateQueueOptions> queueConfiguration)
+    public void AddQueue<TMessage>(Action<CreateQueueOptions> configure)
         where TMessage : class, IMessage =>
-        AddQueue(typeof(TMessage), queueConfiguration);
+        AddQueue(typeof(TMessage), configure);
 
-    private void AddQueue(
-        Type messageType,
-        Action<CreateQueueOptions> queueConfiguration)
-    {
-        ArgumentNullException.ThrowIfNull(queueConfiguration);
+    /// <summary>
+    /// Registers a queue named after <typeparamref name="TMessage"/> unless an entity is already
+    /// configured for that message.
+    /// </summary>
+    public void EnsureQueue<TMessage>()
+        where TMessage : class, IMessage =>
+        _defaultQueueMessageTypes.Add(typeof(TMessage));
 
-        EnsureMessageTypeHasNoTopic(messageType);
-
-        if (_queueNamesByMessageType.ContainsKey(messageType))
-        {
-            throw new InvalidOperationException(
-                $"A queue is already registered for message type '{messageType.FullName}'.");
-        }
-
-        var queueOptions = new CreateQueueOptions(messageType.Name);
-        queueConfiguration(queueOptions);
-
-        _queueConfigurations.Add(queueOptions);
-        _queueNamesByMessageType.Add(messageType, queueOptions.Name);
-    }
-
-    public void AddTopic<TMessage, TPayload>(
-        Action<CreateTopicOptions> topicConfiguration)
+    public void AddTopic<TMessage, TPayload>(Action<CreateTopicOptions> configure)
         where TMessage : Message<TPayload> =>
-        AddTopic(typeof(TMessage), topicConfiguration);
+        AddTopic(typeof(TMessage), configure);
 
-    public void AddTopic<TMessage>(
-        Action<CreateTopicOptions> topicConfiguration)
+    public void AddTopic<TMessage>(Action<CreateTopicOptions> configure)
         where TMessage : class, IMessage =>
-        AddTopic(typeof(TMessage), topicConfiguration);
+        AddTopic(typeof(TMessage), configure);
 
-    private void AddTopic(
-        Type messageType,
-        Action<CreateTopicOptions> topicConfiguration)
-    {
-        ArgumentNullException.ThrowIfNull(topicConfiguration);
+    /// <summary>
+    /// Registers a topic named after <typeparamref name="TMessage"/> unless an entity is already
+    /// configured for that message.
+    /// </summary>
+    public void EnsureTopic<TMessage>()
+        where TMessage : class, IMessage =>
+        _defaultTopicMessageTypes.Add(typeof(TMessage));
 
-        EnsureMessageTypeHasNoQueue(messageType);
-
-        if (_topicNamesByMessageType.ContainsKey(messageType))
-        {
-            throw new InvalidOperationException(
-                $"A topic is already registered for message type '{messageType.FullName}'.");
-        }
-
-        var topicOptions = new CreateTopicOptions(messageType.Name);
-        topicConfiguration(topicOptions);
-
-        _topicConfigurations.Add(topicOptions);
-        _topicNamesByMessageType.Add(messageType, topicOptions.Name);
-    }
-
-    public void AddQueueSubscriber<TMessage, TPayload, TSubscriber>()
-        where TMessage : Message<TPayload>
-        where TSubscriber : class, ISubscriber<TMessage, TPayload> =>
-        RegisterQueueSubscriber<TSubscriber>();
-
-    public void AddQueueSubscriber<TSubscriber>()
-        where TSubscriber : class, ISubscriberBase =>
-        RegisterQueueSubscriber<TSubscriber>();
-
-    public void AddSubscriber<TSubscriber>()
-        where TSubscriber : class, ISubscriberBase =>
-        AddSubscriber<TSubscriber>(null);
-
-    public void AddSubscriber<TSubscriber>(
-        Action<CreateSubscriptionOptions>? subscriptionConfiguration)
+    /// <summary>
+    /// Registers a subscriber using the transport and concurrency it declares.
+    /// </summary>
+    public void AddSubscriber<[DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
+        Action<CreateSubscriptionOptions>? subscriptionConfiguration = null)
         where TSubscriber : class, ISubscriberBase
     {
         if (TSubscriber.GetTransport() == SubscriberTransport.Queue)
         {
-            RegisterQueueSubscriber<TSubscriber>();
+            RegisterQueueSubscriber<TSubscriber>(TSubscriber.GetSubscriberCount());
             return;
         }
 
@@ -111,250 +84,255 @@ public sealed record AzureServiceBusConfigurationBuilder
             subscriptionConfiguration);
     }
 
-    public void AddTopicSubscriber<TMessage, TPayload, TSubscriber>()
+    public void AddQueueSubscriber<
+        TMessage,
+        TPayload,
+        [DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(int subscriberCount = 1)
         where TMessage : Message<TPayload>
         where TSubscriber : class, ISubscriber<TMessage, TPayload> =>
-        AddTopicSubscriber<TMessage, TPayload, TSubscriber>(1);
+        RegisterQueueSubscriber<TSubscriber>(subscriberCount);
 
-    public void AddTopicSubscriber<TSubscriber>()
+    public void AddQueueSubscriber<[DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
+        int subscriberCount = 1)
         where TSubscriber : class, ISubscriberBase =>
-        AddTopicSubscriber<TSubscriber>(1);
+        RegisterQueueSubscriber<TSubscriber>(subscriberCount);
 
-    public void AddTopicSubscriber<TMessage, TPayload, TSubscriber>(
-        int subscriberCount)
+    public void AddTopicSubscriber<
+        TMessage,
+        TPayload,
+        [DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
+        int subscriberCount = 1,
+        Action<CreateSubscriptionOptions>? subscriptionConfiguration = null)
         where TMessage : Message<TPayload>
         where TSubscriber : class, ISubscriber<TMessage, TPayload> =>
-        RegisterTopicSubscriber<TSubscriber>(subscriberCount, null);
+        RegisterTopicSubscriber<TSubscriber>(subscriberCount, subscriptionConfiguration);
 
-    public void AddTopicSubscriber<TSubscriber>(
-        int subscriberCount)
-        where TSubscriber : class, ISubscriberBase =>
-        RegisterTopicSubscriber<TSubscriber>(subscriberCount, null);
-
-    public void AddTopicSubscriber<TMessage, TPayload, TSubscriber>(
-        Action<CreateSubscriptionOptions> subscriptionConfiguration)
-        where TMessage : Message<TPayload>
-        where TSubscriber : class, ISubscriber<TMessage, TPayload> =>
-        AddTopicSubscriber<TMessage, TPayload, TSubscriber>(
-            subscriptionConfiguration,
-            1);
-
-    public void AddTopicSubscriber<TSubscriber>(
-        Action<CreateSubscriptionOptions> subscriptionConfiguration)
-        where TSubscriber : class, ISubscriberBase =>
-        AddTopicSubscriber<TSubscriber>(
-            subscriptionConfiguration,
-            1);
-
-    public void AddTopicSubscriber<TMessage, TPayload, TSubscriber>(
-        int subscriberCount,
-        Action<CreateSubscriptionOptions> subscriptionConfiguration)
+    public void AddTopicSubscriber<
+        TMessage,
+        TPayload,
+        [DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
+        Action<CreateSubscriptionOptions> subscriptionConfiguration,
+        int subscriberCount = 1)
         where TMessage : Message<TPayload>
         where TSubscriber : class, ISubscriber<TMessage, TPayload>
     {
         ArgumentNullException.ThrowIfNull(subscriptionConfiguration);
 
-        RegisterTopicSubscriber<TSubscriber>(
-            subscriberCount,
-            subscriptionConfiguration);
+        RegisterTopicSubscriber<TSubscriber>(subscriberCount, subscriptionConfiguration);
     }
 
-    public void AddTopicSubscriber<TSubscriber>(
-        int subscriberCount,
-        Action<CreateSubscriptionOptions> subscriptionConfiguration)
+    public void AddTopicSubscriber<[DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
+        int subscriberCount = 1,
+        Action<CreateSubscriptionOptions>? subscriptionConfiguration = null)
+        where TSubscriber : class, ISubscriberBase =>
+        RegisterTopicSubscriber<TSubscriber>(subscriberCount, subscriptionConfiguration);
+
+    public void AddTopicSubscriber<[DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
+        Action<CreateSubscriptionOptions> subscriptionConfiguration,
+        int subscriberCount = 1)
         where TSubscriber : class, ISubscriberBase
     {
         ArgumentNullException.ThrowIfNull(subscriptionConfiguration);
 
-        RegisterTopicSubscriber<TSubscriber>(
-            subscriberCount,
-            subscriptionConfiguration);
+        RegisterTopicSubscriber<TSubscriber>(subscriberCount, subscriptionConfiguration);
     }
 
-    public void AddTopicSubscriber<TMessage, TPayload, TSubscriber>(
-        Action<CreateSubscriptionOptions> subscriptionConfiguration,
-        int subscriberCount)
-        where TMessage : Message<TPayload>
-        where TSubscriber : class, ISubscriber<TMessage, TPayload> =>
-        AddTopicSubscriber<TMessage, TPayload, TSubscriber>(
-            subscriberCount,
-            subscriptionConfiguration);
+    /// <summary>
+    /// Overrides the options used to serialize message bodies.
+    /// </summary>
+    public void UseSerializerOptions(JsonSerializerOptions serializerOptions)
+    {
+        ArgumentNullException.ThrowIfNull(serializerOptions);
 
-    public void AddTopicSubscriber<TSubscriber>(
-        Action<CreateSubscriptionOptions> subscriptionConfiguration,
-        int subscriberCount)
-        where TSubscriber : class, ISubscriberBase =>
-        AddTopicSubscriber<TSubscriber>(
-            subscriberCount,
-            subscriptionConfiguration);
+        _serializerOptions = serializerOptions;
+    }
 
     internal AzureServiceBusConfiguration Build()
     {
-        _azureServiceBusConfiguration.SubscriptionConfigurations = _subscriptionConfigurations;
-        _azureServiceBusConfiguration.TopicConfigurations = _topicConfigurations;
-        _azureServiceBusConfiguration.QueueConfigurations = _queueConfigurations;
-        _azureServiceBusConfiguration.QueueNamesByMessageType = _queueNamesByMessageType;
-        _azureServiceBusConfiguration.TopicNamesByMessageType = _topicNamesByMessageType;
-        _azureServiceBusConfiguration.SubscriberConfigurations = _subscriberConfigurations;
+        MaterializeDefaultEntities();
+        ValidateSubscribers();
 
-        ValidateSubscriberConfigurations();
-        return _azureServiceBusConfiguration;
+        return new AzureServiceBusConfiguration
+        {
+            QueueConfigurations = [.. _queuesByMessageType.Values],
+            TopicConfigurations = [.. _topicsByMessageType.Values],
+            SubscriptionConfigurations = [.. _subscriptionsByMessageType.Values],
+            QueueNamesByMessageType = _queuesByMessageType.ToDictionary(
+                static pair => pair.Key,
+                static pair => pair.Value.Name),
+            TopicNamesByMessageType = _topicsByMessageType.ToDictionary(
+                static pair => pair.Key,
+                static pair => pair.Value.Name),
+            SubscriberConfigurations = [.. _subscribers],
+            RetryPoliciesBySubscriberType = _retryPoliciesBySubscriberType.ToFrozenDictionary(),
+            SerializerOptions = _serializerOptions
+        };
     }
 
-    private void ValidateSubscriberConfigurations()
+    private void AddQueue(Type messageType, Action<CreateQueueOptions> configure)
     {
-        foreach (var subscriberConfigurations in _subscriberConfigurations
-                     .GroupBy(configuration => configuration.GetMessageType()))
-        {
-            EnsureSingleSubscriberTransport(subscriberConfigurations);
+        ArgumentNullException.ThrowIfNull(configure);
+        EnsureMessageTypeHasNoTopic(messageType);
+        EnsureMessageTypeHasNoQueue(messageType);
 
-            var subscriberConfiguration = subscriberConfigurations.First();
-            if (subscriberConfiguration.GetTransport() == SubscriberTransport.Queue)
+        var options = new CreateQueueOptions(messageType.Name);
+        configure(options);
+        _queuesByMessageType.Add(messageType, options);
+    }
+
+    private void AddTopic(Type messageType, Action<CreateTopicOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        EnsureMessageTypeHasNoQueue(messageType);
+        EnsureMessageTypeHasNoTopic(messageType);
+
+        var options = new CreateTopicOptions(messageType.Name);
+        configure(options);
+        _topicsByMessageType.Add(messageType, options);
+    }
+
+    private void MaterializeDefaultEntities()
+    {
+        foreach (var messageType in _defaultQueueMessageTypes)
+        {
+            EnsureMessageTypeHasNoTopic(messageType);
+            _queuesByMessageType.TryAdd(messageType, new CreateQueueOptions(messageType.Name));
+        }
+
+        foreach (var messageType in _defaultTopicMessageTypes)
+        {
+            EnsureMessageTypeHasNoQueue(messageType);
+            _topicsByMessageType.TryAdd(messageType, new CreateTopicOptions(messageType.Name));
+        }
+    }
+
+    private void ValidateSubscribers()
+    {
+        foreach (var subscribersOfMessage in _subscribers.GroupBy(static subscriber =>
+                     subscriber.GetMessageType()))
+        {
+            EnsureSingleSubscriberTransport(subscribersOfMessage);
+
+            var representative = subscribersOfMessage.First();
+            if (representative.GetTransport() == SubscriberTransport.Queue)
             {
-                ValidateQueueSubscriber(subscriberConfigurations.Key);
+                ValidateQueueSubscriber(subscribersOfMessage.Key);
                 continue;
             }
 
-            ValidateTopicSubscriber(
-                subscriberConfigurations.Key,
-                subscriberConfiguration);
+            BindSubscriptionToTopic(subscribersOfMessage.Key, representative);
         }
     }
 
     private void ValidateQueueSubscriber(Type messageType)
     {
-        if (!_queueNamesByMessageType.ContainsKey(messageType))
+        if (!_queuesByMessageType.ContainsKey(messageType))
         {
             throw new InvalidOperationException(
                 $"No queue is configured for message type '{messageType.FullName}'.");
         }
     }
 
-    private void ValidateTopicSubscriber(
-        Type messageType,
-        ISubscriberConfiguration subscriberConfiguration)
+    private void BindSubscriptionToTopic(Type messageType, ISubscriberConfiguration subscriber)
     {
-        if (!_topicNamesByMessageType.TryGetValue(messageType, out var topicName))
+        if (!_topicsByMessageType.TryGetValue(messageType, out var topic))
         {
             throw new InvalidOperationException(
                 $"No topic is configured for message type '{messageType.FullName}'.");
         }
 
-        var subscriptionConfiguration =
-            subscriberConfiguration.GetSubscriptionConfiguration()
+        var subscription = subscriber.GetSubscriptionConfiguration()
             ?? throw new InvalidOperationException(
                 $"No subscription is configured for message type '{messageType.FullName}'.");
-        subscriptionConfiguration.TopicName = topicName;
+        subscription.TopicName = topic.Name;
     }
 
-    private void RegisterQueueSubscriber<TSubscriber>()
+    private void RegisterQueueSubscriber<[DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
+        int subscriberCount)
         where TSubscriber : class, ISubscriberBase
     {
-        var registration = CreateSubscriberRegistration<TSubscriber>(
-            SubscriberTransport.Queue,
-            null,
-            1);
-        EnsureSubscriberRegistrationMatchesSubscriber<TSubscriber>(registration);
-        EnsureSubscriberIsNotRegistered(registration);
+        ArgumentOutOfRangeException.ThrowIfLessThan(subscriberCount, 1);
+        EnsureSubscriberIsNotRegistered(TSubscriber.GetMessageType(), typeof(TSubscriber));
 
-        _subscriberConfigurations.Add(registration);
+        _subscribers.Add(
+            CreateRegistration<TSubscriber>(SubscriberTransport.Queue, null, subscriberCount));
     }
 
-    private void RegisterTopicSubscriber<TSubscriber>(
+    private void RegisterTopicSubscriber<[DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
         int subscriberCount,
         Action<CreateSubscriptionOptions>? subscriptionConfiguration)
         where TSubscriber : class, ISubscriberBase
     {
-        ValidateSubscriberCount(subscriberCount);
+        ArgumentOutOfRangeException.ThrowIfLessThan(subscriberCount, 1);
+
         var messageType = TSubscriber.GetMessageType();
         EnsureSubscriberIsNotRegistered(messageType, typeof(TSubscriber));
 
-        var options = GetOrCreateTopicSubscription(messageType);
-        subscriptionConfiguration?.Invoke(options);
+        var subscription = GetOrCreateSubscription(messageType);
+        subscriptionConfiguration?.Invoke(subscription);
 
-        var registration = CreateSubscriberRegistration<TSubscriber>(
-            SubscriberTransport.Topic,
-            options,
-            subscriberCount);
-        EnsureSubscriberRegistrationMatchesSubscriber<TSubscriber>(registration);
-
-        _subscriberConfigurations.Add(registration);
+        _subscribers.Add(
+            CreateRegistration<TSubscriber>(SubscriberTransport.Topic, subscription, subscriberCount));
     }
 
-    private static ISubscriberConfiguration CreateSubscriberRegistration<TSubscriber>(
+    private ISubscriberConfiguration CreateRegistration<
+        [DynamicallyAccessedMembers(SubscriberMembers)] TSubscriber>(
         SubscriberTransport transport,
-        CreateSubscriptionOptions? subscriptionConfiguration,
+        CreateSubscriptionOptions? subscription,
         int subscriberCount)
-        where TSubscriber : class, ISubscriberBase =>
-        TSubscriber.MakeSubscription(
+        where TSubscriber : class, ISubscriberBase
+    {
+        var registration = TSubscriber.MakeSubscription(
                 typeof(TSubscriber),
                 transport,
-                subscriptionConfiguration,
+                subscription,
                 subscriberCount)
             ?? throw new InvalidOperationException(
                 $"Subscriber type '{typeof(TSubscriber).FullName}' returned a null registration.");
 
-    private CreateSubscriptionOptions GetOrCreateTopicSubscription(Type messageType)
-    {
-        if (_topicSubscriptionsByMessageType.TryGetValue(
-                messageType,
-                out var subscriptionConfiguration))
-        {
-            return subscriptionConfiguration;
-        }
-
-        subscriptionConfiguration = new CreateSubscriptionOptions(
-            GetTopicName(messageType),
-            messageType.Name);
-        _topicSubscriptionsByMessageType.Add(
-            messageType,
-            subscriptionConfiguration);
-        _subscriptionConfigurations.Add(subscriptionConfiguration);
-
-        return subscriptionConfiguration;
-    }
-
-    private string GetTopicName(Type messageType) =>
-        _topicNamesByMessageType.TryGetValue(messageType, out var topicName)
-            ? topicName
-            : messageType.Name;
-
-    private void EnsureSubscriberIsNotRegistered(
-        ISubscriberConfiguration registration)
-    {
-        EnsureSubscriberIsNotRegistered(
-            registration.GetMessageType(),
-            registration.GetImplementationType());
-    }
-
-    private void EnsureSubscriberIsNotRegistered(
-        Type messageType,
-        Type subscriberType)
-    {
-        if (_subscriberConfigurations.Any(registration =>
-                registration.GetMessageType() == messageType &&
-                registration.GetImplementationType() == subscriberType))
-        {
-            throw new InvalidOperationException(
-                $"Subscriber '{subscriberType.FullName}' is already registered for message type '{messageType.FullName}'.");
-        }
-    }
-
-    private static void EnsureSubscriberRegistrationMatchesSubscriber<TSubscriber>(
-        ISubscriberConfiguration registration)
-        where TSubscriber : class, ISubscriberBase
-    {
         if (registration.GetMessageType() != TSubscriber.GetMessageType() ||
             registration.GetImplementationType() != typeof(TSubscriber))
         {
             throw new InvalidOperationException(
                 $"Subscriber registration did not create the expected registration for '{typeof(TSubscriber).FullName}'.");
         }
+
+        if (TSubscriber.GetRetryPolicy() is { } retryPolicy)
+        {
+            _retryPoliciesBySubscriberType[typeof(TSubscriber)] = retryPolicy;
+        }
+
+        return registration;
+    }
+
+    private CreateSubscriptionOptions GetOrCreateSubscription(Type messageType)
+    {
+        if (_subscriptionsByMessageType.TryGetValue(messageType, out var subscription))
+        {
+            return subscription;
+        }
+
+        // The topic name is provisional: Build() rebinds it once every topic is known.
+        subscription = new CreateSubscriptionOptions(messageType.Name, messageType.Name);
+        _subscriptionsByMessageType.Add(messageType, subscription);
+
+        return subscription;
+    }
+
+    private void EnsureSubscriberIsNotRegistered(Type messageType, Type subscriberType)
+    {
+        if (_subscribers.Any(subscriber =>
+                subscriber.GetMessageType() == messageType &&
+                subscriber.GetImplementationType() == subscriberType))
+        {
+            throw new InvalidOperationException(
+                $"Subscriber '{subscriberType.FullName}' is already registered for message type '{messageType.FullName}'.");
+        }
     }
 
     private void EnsureMessageTypeHasNoTopic(Type messageType)
     {
-        if (_topicNamesByMessageType.ContainsKey(messageType))
+        if (_topicsByMessageType.ContainsKey(messageType))
         {
             throw new InvalidOperationException(
                 $"A topic is already registered for message type '{messageType.FullName}'.");
@@ -363,7 +341,7 @@ public sealed record AzureServiceBusConfigurationBuilder
 
     private void EnsureMessageTypeHasNoQueue(Type messageType)
     {
-        if (_queueNamesByMessageType.ContainsKey(messageType))
+        if (_queuesByMessageType.ContainsKey(messageType))
         {
             throw new InvalidOperationException(
                 $"A queue is already registered for message type '{messageType.FullName}'.");
@@ -371,28 +349,16 @@ public sealed record AzureServiceBusConfigurationBuilder
     }
 
     private static void EnsureSingleSubscriberTransport(
-        IEnumerable<ISubscriberConfiguration> subscriberConfigurations)
+        IGrouping<Type, ISubscriberConfiguration> subscribersOfMessage)
     {
-        var configurations = subscriberConfigurations.ToArray();
-        if (configurations
-            .Select(configuration => configuration.GetTransport())
-            .Distinct()
-            .Count() > 1)
-        {
-            var messageType = configurations[0].GetMessageType();
-            throw new InvalidOperationException(
-                $"Message type '{messageType.FullName}' cannot be registered with both a queue and a topic.");
-        }
-    }
+        var transports = subscribersOfMessage
+            .Select(static subscriber => subscriber.GetTransport())
+            .Distinct();
 
-    private static void ValidateSubscriberCount(int subscriberCount)
-    {
-        if (subscriberCount < 1)
+        if (transports.Skip(1).Any())
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(subscriberCount),
-                subscriberCount,
-                "The subscriber count must be greater than zero.");
+            throw new InvalidOperationException(
+                $"Message type '{subscribersOfMessage.Key.FullName}' cannot be registered with both a queue and a topic.");
         }
     }
 }

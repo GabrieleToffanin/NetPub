@@ -15,3 +15,12 @@ NETPUB005 | NetPub | Error | Messaging provider is not supported
 NETPUB006 | NetPub | Error | Subscriber count must be greater than zero
 NETPUB007 | NetPub | Error | Message cannot use both a queue and a topic
 NETPUB008 | NetPub | Error | Message must have a single entity configuration
+
+## Release 1.1
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|-------
+NETPUB009 | NetPub | Error | Configuration class requires a remote messaging provider
+NETPUB010 | NetPub | Error | Retry policy is invalid

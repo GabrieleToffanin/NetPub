@@ -1,4 +1,6 @@
-﻿using NetPub.Contracts.Messaging;
+using System.Diagnostics.CodeAnalysis;
+using NetPub.Contracts.Messaging;
+using NetPub.Contracts.Resilience;
 using NetPub.Contracts.Shared;
 
 namespace NetPub.InMemory.Subscribing;
@@ -14,10 +16,12 @@ public interface IInMemorySubscriber<TMessage, TPayload>
 
     static int ICreatableInMemoryRegistration.GetSubscriberCount() => 1;
 
+    static RetryPolicy? ICreatableInMemoryRegistration.GetRetryPolicy() => null;
+
     static IInMemorySubscriberConfiguration ICreatableInMemoryRegistration.MakeSubscription(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
         Type subscriberType) =>
-        InMemorySubscriberRegistrationFactory.Create<TMessage, TPayload>(
-            subscriberType);
+        InMemorySubscriberRegistrationFactory.Create<TMessage, TPayload>(subscriberType);
 
     ValueTask HandleAsync(
         TMessage message,

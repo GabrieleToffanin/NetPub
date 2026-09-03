@@ -1,9 +1,11 @@
-﻿using Azure.Messaging.ServiceBus;
+using Azure.Messaging.ServiceBus;
 using Azure.Messaging.ServiceBus.Administration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NetPub.AzureServiceBus.Configuration;
+using NetPub.AzureServiceBus.Publishing;
 using NetPub.AzureServiceBus.Subscribing;
+using NetPub.Publishing;
 
 namespace NetPub.AzureServiceBus;
 
@@ -17,39 +19,37 @@ public static class DependencyInjectionExtensions
             services.AddAzureServiceBus(connectionString, connectionString, configure);
 
         public IServiceCollection AddAzureServiceBus(
-            string serviceBusConnectionString,
+            string connectionString,
             string administrationConnectionString,
             Action<AzureServiceBusConfigurationBuilder> configure)
         {
-            ArgumentNullException.ThrowIfNull(serviceBusConnectionString);
-            ArgumentNullException.ThrowIfNull(administrationConnectionString);
+            ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+            ArgumentException.ThrowIfNullOrWhiteSpace(administrationConnectionString);
             ArgumentNullException.ThrowIfNull(configure);
 
-            services.AddSingleton(new ServiceBusAdministrationClient(administrationConnectionString));
-            services.AddSingleton(new ServiceBusClient(serviceBusConnectionString));
+            var builder = new AzureServiceBusConfigurationBuilder();
+            configure(builder);
+            var configuration = builder.Build();
 
-            var azureServiceBusConfigurationBuilder =
-                new AzureServiceBusConfigurationBuilder();
-            
-            configure(azureServiceBusConfigurationBuilder);
-            
-            var configuration = azureServiceBusConfigurationBuilder.Build();
-            
+            services.AddSingleton(new ServiceBusAdministrationClient(administrationConnectionString));
+            services.AddSingleton(new ServiceBusClient(connectionString));
             services.AddSingleton(configuration);
+
+            // The initializer is registered first so the topology exists before processing starts.
             services.AddHostedService<AzureServiceBusTopologyInitializer>();
             services.AddSingleton<AzureServiceBusMessageDispatcher>();
-            services.AddSingleton<IMessageDispatcher>(serviceProvider =>
+            services.AddSingleton<IMessageDispatcher>(static serviceProvider =>
                 serviceProvider.GetRequiredService<AzureServiceBusMessageDispatcher>());
-            services.AddSingleton<IHostedService>(serviceProvider =>
+            services.AddSingleton<IHostedService>(static serviceProvider =>
                 serviceProvider.GetRequiredService<AzureServiceBusMessageDispatcher>());
 
-            foreach (var subscriberConfiguration in configuration.SubscriberConfigurations)
+            services.AddPublishingProvider<AzureServiceBusPublishingProvider>();
+
+            foreach (var subscriber in configuration.SubscriberConfigurations)
             {
-                services.AddScoped(
-                    subscriberConfiguration.GetServiceType(),
-                    subscriberConfiguration.GetImplementationType());
+                services.AddScoped(subscriber.GetServiceType(), subscriber.GetImplementationType());
             }
-            
+
             return services;
         }
     }

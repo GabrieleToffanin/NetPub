@@ -2,6 +2,8 @@
   <Folder Name="/test/">
     <Project Path="test/NetPub.AzureServiceBus.IntegrationTests/NetPub.AzureServiceBus.IntegrationTests.csproj" />
     <Project Path="test/NetPub.AzureServiceBus.Tests/NetPub.AzureServiceBus.Tests.csproj" />
+    <Project Path="test/NetPub.RabbitMq.IntegrationTests/NetPub.RabbitMq.IntegrationTests.csproj" />
+    <Project Path="test/NetPub.Tests.ReferencedLibrary/NetPub.Tests.ReferencedLibrary.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/NetPub.AzureServiceBus/NetPub.AzureServiceBus.csproj" />
@@ -9,6 +11,7 @@
     <Project Path="src/NetPub/NetPub.csproj" />
     <Project Path="src/NetPub.InMemory/NetPub.InMemory.csproj" />
     <Project Path="src/NetPub.Publishing/NetPub.Publishing.csproj" />
+    <Project Path="src/NetPub.RabbitMq/NetPub.RabbitMq.csproj" />
     <Project Path="src/NetPub.SourceGenerators/NetPub.SourceGenerators.csproj" />
   </Folder>
 </Solution>

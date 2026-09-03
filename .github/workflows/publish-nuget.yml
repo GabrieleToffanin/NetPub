@@ -113,6 +113,12 @@ jobs:
             --output artifacts \
             -p:Version="$PACKAGE_VERSION"
 
+          dotnet pack src/NetPub.RabbitMq/NetPub.RabbitMq.csproj \
+            --configuration Release \
+            --no-build \
+            --output artifacts \
+            -p:Version="$PACKAGE_VERSION"
+
           dotnet pack src/NetPub.Publishing/NetPub.Publishing.csproj \
             --configuration Release \
             --no-build \
@@ -154,6 +160,7 @@ jobs:
             artifacts/NetPub.Contracts.*.nupkg \
             artifacts/NetPub.AzureServiceBus.*.nupkg \
             artifacts/NetPub.InMemory.*.nupkg \
+            artifacts/NetPub.RabbitMq.*.nupkg \
             artifacts/NetPub.Publishing.*.nupkg \
             artifacts/NetPub.[0-9]*.nupkg; do
             dotnet nuget push "$package" \

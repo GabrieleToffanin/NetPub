@@ -5,6 +5,10 @@ using NetPub.SourceGenerators.Models;
 
 namespace NetPub.SourceGenerators.Parsing;
 
+/// <summary>
+/// Turns the declarations of the current assembly into the registrations its module emits.
+/// Invalid declarations are skipped here: their diagnostics are reported by the other generators.
+/// </summary>
 internal static class RegistrationParser
 {
     public static SubscriberRegistration? ParseSubscriber(
@@ -27,23 +31,20 @@ internal static class RegistrationParser
         TransportKind transport,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        var model = ConfigurationParser.Parse(
+            context,
+            transport == TransportKind.Topic ? ConfigurationKind.Topic : ConfigurationKind.Queue,
+            cancellationToken).Model;
 
-        if (!TryGetValidDeclaration(context, out var symbol, out var declaration))
-        {
-            return null;
-        }
-
-        var messageType = ConfigurationParser.GetTargetType(context);
-
-        return messageType is null
+        return model?.TargetType is null
             ? null
             : new EntityRegistration(
-                messageType,
+                model.TargetType,
                 transport,
-                DeclarationParser.Create(symbol!).GetFullyQualifiedName(),
+                model.Provider,
+                model.Declaration.GetFullyQualifiedName(),
                 EntitySource.Configuration,
-                LocationInfo.CreateFrom(declaration!.Identifier.GetLocation()));
+                LocationInfo.CreateFrom(((TypeDeclarationSyntax)context.TargetNode).Identifier.GetLocation()));
     }
 
     public static EntityRegistration? ParseMessageTransport(
@@ -56,7 +57,9 @@ internal static class RegistrationParser
         var payloadType = MessageParser.FindPayloadType(
             context.SemanticModel.Compilation,
             symbol);
-        if (payloadType is null)
+        if (payloadType is null ||
+            !ProviderParser.TryResolve(symbol, null, out var provider) ||
+            provider == ProviderKind.InMemory)
         {
             return null;
         }
@@ -64,13 +67,13 @@ internal static class RegistrationParser
         var transport = AttributeParser.GetInt32(symbol, NetPubTypes.TransportAttribute) switch
         {
             1 => TransportKind.Topic,
-            2 => TransportKind.Memory,
             _ => TransportKind.Queue
         };
 
         return new EntityRegistration(
             MessageParser.ToFullyQualifiedName(symbol),
             transport,
+            provider,
             null,
             EntitySource.Message,
             LocationInfo.CreateFrom(context.TargetNode));
@@ -80,30 +83,16 @@ internal static class RegistrationParser
         GeneratorAttributeSyntaxContext context,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        var model = ConfigurationParser.Parse(
+            context,
+            ConfigurationKind.Subscription,
+            cancellationToken).Model;
 
-        if (!TryGetValidDeclaration(context, out var symbol, out _))
-        {
-            return null;
-        }
-
-        var subscriberType = ConfigurationParser.GetTargetType(context);
-
-        return subscriberType is null
+        return model?.TargetType is null
             ? null
             : new SubscriptionRegistration(
-                subscriberType,
-                DeclarationParser.Create(symbol!).GetFullyQualifiedName());
-    }
-
-    private static bool TryGetValidDeclaration(
-        GeneratorAttributeSyntaxContext context,
-        out INamedTypeSymbol? symbol,
-        out TypeDeclarationSyntax? declaration)
-    {
-        symbol = (INamedTypeSymbol)context.TargetSymbol;
-        declaration = (TypeDeclarationSyntax)context.TargetNode;
-
-        return DeclarationParser.Validate(symbol, declaration) is null;
+                model.TargetType,
+                model.Declaration.GetFullyQualifiedName(),
+                model.Provider);
     }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
@@ -12,39 +13,32 @@ internal static class SubscriberEmitter
     {
         var messageType = SyntaxNames.FromDisplayString(model.MessageType);
         var payloadType = SyntaxNames.FromDisplayString(model.PayloadType);
+        var providerTypes = ProviderTypeNames.For(model.Provider);
 
-        var typeDeclaration = TypeDeclarationFactory.Create(
-            model.Declaration,
-            GetInterfaceImplementationSyntax(messageType, payloadType, model.Provider),
+        var members = new List<MemberDeclarationSyntax>
+        {
             CreateGetMessageType(messageType),
-            CreateGetTransport(model.Provider, model.Transport),
-            CreateGetSubscriberCount(model.SubscriberCount),
-            MakeSubscriptionMethodDeclarationFactory.CreateMakeSubscriptionMethodDeclaration(
+            CreateGetTransport(model.Transport),
+            CreateGetSubscriberCount(model.SubscriberCount)
+        };
+
+        if (model.Retry is not null)
+        {
+            members.Add(CreateGetRetryPolicy(model.Retry));
+        }
+
+        members.Add(
+            MakeSubscriptionMethodDeclarationFactory.Create(
                 messageType,
                 payloadType,
                 model.Provider));
 
-        return SourceFileFactory.Create(model.Declaration, typeDeclaration);
-    }
+        var typeDeclaration = TypeDeclarationFactory.Create(
+            model.Declaration,
+            providerTypes.SubscriberInterface(messageType, payloadType),
+            members.ToArray());
 
-    private static NameSyntax GetInterfaceImplementationSyntax(
-        TypeSyntax messageType,
-        TypeSyntax payloadType,
-        ProviderKind provider)
-    {
-        return provider switch
-        {
-            ProviderKind.InMemory => SyntaxNames.GenericType(
-                NetPubTypes.InMemorySubscribingNamespace,
-                "IInMemorySubscriber",
-                messageType,
-                payloadType),
-            _ => SyntaxNames.GenericType(
-                NetPubTypes.SubscribingNamespace,
-                "ISubscriber",
-                messageType,
-                payloadType)
-        };
+        return SourceFileFactory.Create(model.Declaration, typeDeclaration);
     }
 
     private static MemberDeclarationSyntax CreateGetMessageType(TypeSyntax messageType) =>
@@ -53,38 +47,50 @@ internal static class SubscriberEmitter
             "GetMessageType",
             TypeOfExpression(messageType));
 
-    private static MemberDeclarationSyntax CreateGetTransport(
-        ProviderKind provider,
-        TransportKind transport) =>
+    private static MemberDeclarationSyntax CreateGetTransport(TransportKind transport) =>
         CreateStaticMethod(
-            SyntaxNames.Type(NetPubTypes.TransportNamespace, "SubscriberTransport"),
+            SyntaxNames.SubscriberTransport,
             "GetTransport",
-            SyntaxNames.EnumMember(
-                SyntaxNames.Type(NetPubTypes.TransportNamespace, "SubscriberTransport"),
-                GetTransportKind(provider, transport)));
-
-    private static string GetTransportKind(ProviderKind provider, TransportKind transport)
-    {
-        if (provider == ProviderKind.InMemory)
-        {
-            return "Memory";
-        }
-
-        return transport switch
-        {
-            TransportKind.Queue => "Queue",
-            TransportKind.Topic => "Topic",
-            _ => "Memory"
-        };
-    }
+            SyntaxNames.EnumMember(SyntaxNames.SubscriberTransport, transport.ToString()));
 
     private static MemberDeclarationSyntax CreateGetSubscriberCount(int subscriberCount) =>
         CreateStaticMethod(
             PredefinedType(Token(SyntaxKind.IntKeyword)),
             "GetSubscriberCount",
-            LiteralExpression(
-                SyntaxKind.NumericLiteralExpression,
-                Literal(subscriberCount)));
+            Int32Literal(subscriberCount));
+
+    /// <summary>
+    /// <c>public static RetryPolicy? GetRetryPolicy() => new RetryPolicy(n, TimeSpan.FromMilliseconds(a), TimeSpan.FromMilliseconds(b));</c>
+    /// </summary>
+    private static MemberDeclarationSyntax CreateGetRetryPolicy(RetryPolicyModel retry)
+    {
+        var retryPolicyType = SyntaxNames.Type(NetPubTypes.ResilienceNamespace, "RetryPolicy");
+
+        var body = ObjectCreationExpression(retryPolicyType)
+            .WithArgumentList(
+                ArgumentList(
+                    SeparatedList(
+                        new[]
+                        {
+                            Argument(Int32Literal(retry.MaxAttempts)),
+                            Argument(TimeSpanFromMilliseconds(retry.InitialDelayMilliseconds)),
+                            Argument(TimeSpanFromMilliseconds(retry.MaxDelayMilliseconds))
+                        })));
+
+        return CreateStaticMethod(NullableType(retryPolicyType), "GetRetryPolicy", body);
+    }
+
+    private static ExpressionSyntax TimeSpanFromMilliseconds(int milliseconds) =>
+        InvocationExpression(
+                MemberAccessExpression(
+                    SyntaxKind.SimpleMemberAccessExpression,
+                    SyntaxNames.Type("System", "TimeSpan"),
+                    IdentifierName("FromMilliseconds")))
+            .WithArgumentList(
+                ArgumentList(SingletonSeparatedList(Argument(Int32Literal(milliseconds)))));
+
+    private static LiteralExpressionSyntax Int32Literal(int value) =>
+        LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(value));
 
     private static MemberDeclarationSyntax CreateStaticMethod(
         TypeSyntax returnType,

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
@@ -33,6 +33,7 @@
                         OutputItemType="Analyzer"
                         ReferenceOutputAssembly="false" />
       <ProjectReference Include="..\..\src\NetPub\NetPub.csproj" />
+      <ProjectReference Include="..\NetPub.Tests.ReferencedLibrary\NetPub.Tests.ReferencedLibrary.csproj" />
     </ItemGroup>
 
 </Project>

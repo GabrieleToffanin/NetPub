@@ -75,6 +75,7 @@ internal static class RegistrationResolver
             new EntityRegistration(
                 subscriber.MessageType,
                 subscriber.Transport,
+                subscriber.Provider,
                 null,
                 EntitySource.Subscriber,
                 null));

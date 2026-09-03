@@ -5,8 +5,8 @@
 /// </summary>
 /// <param name="Id">Must be the correlation ID of the message.</param>
 /// <param name="Source">The outbound service producing the message.</param>
-/// <param name="Payload">Any paylod, it will be deserialized using <see cref="JsonSerialize"/></param>
-/// <typeparam name="T">The type of the message so it can be properly deserialized when subscribed to.</typeparam>
+/// <param name="Payload">Any payload, serialized as JSON when the message crosses a transport.</param>
+/// <typeparam name="T">The payload type, so the message can be deserialized when subscribed to.</typeparam>
 public record Message<T>(
     string Id,
     string Source,

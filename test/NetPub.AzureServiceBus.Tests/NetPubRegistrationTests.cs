@@ -61,6 +61,14 @@ public sealed class NetPubRegistrationTests
                     registration.GetImplementationType());
                 Assert.Equal(SubscriberTransport.Topic, registration.GetTransport());
                 Assert.Equal(3, registration.GetSubscriberCount());
+            },
+            registration =>
+            {
+                // Contributed by NetPub.Tests.ReferencedLibrary through its generated module.
+                Assert.Equal(
+                    typeof(global::NetPub.Tests.ReferencedLibrary.ReferencedQueueSubscriber),
+                    registration.GetImplementationType());
+                Assert.Equal(SubscriberTransport.Queue, registration.GetTransport());
             });
     }
 

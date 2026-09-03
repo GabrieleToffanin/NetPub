@@ -54,6 +54,14 @@ internal static class DiagnosticDescriptors
         DiagnosticSeverity.Error,
         true);
 
+    public static readonly DiagnosticDescriptor RetryPolicyIsInvalid = new(
+        "NETPUB010",
+        "Retry policy is invalid",
+        "Type '{0}' declares a retry policy whose attempts are not greater than zero or whose delays are negative or inconsistent",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
     public static readonly DiagnosticDescriptor ConflictingEntityConfiguration = new(
         "NETPUB007",
         "Message cannot use both a queue and a topic",
@@ -66,6 +74,14 @@ internal static class DiagnosticDescriptors
         "NETPUB008",
         "Message must have a single entity configuration",
         "Message type '{0}' is configured by more than one configuration class",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor ConfigurationRequiresRemoteProvider = new(
+        "NETPUB009",
+        "Configuration class requires a remote messaging provider",
+        "Type '{0}' configures an entity of the in-memory provider, which has no entities to configure",
         Category,
         DiagnosticSeverity.Error,
         true);

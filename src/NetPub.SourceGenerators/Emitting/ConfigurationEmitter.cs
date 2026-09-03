@@ -10,27 +10,16 @@ internal static class ConfigurationEmitter
 {
     public static SourceText Emit(ConfigurationModel model)
     {
+        var interfaceType = ProviderTypeNames.For(model.Provider).ConfigurationInterface(model.Kind);
         var typeDeclaration = model.Kind == ConfigurationKind.Subscription
             ? TypeDeclarationFactory.Create(
                 model.Declaration,
-                GetInterfaceType(model.Kind),
+                interfaceType,
                 CreateGetSubscriberType(model.TargetType!))
-            : TypeDeclarationFactory.Create(
-                model.Declaration,
-                GetInterfaceType(model.Kind));
+            : TypeDeclarationFactory.Create(model.Declaration, interfaceType);
 
         return SourceFileFactory.Create(model.Declaration, typeDeclaration);
     }
-
-    private static NameSyntax GetInterfaceType(ConfigurationKind kind) =>
-        SyntaxNames.Type(
-            NetPubTypes.ConfigurationNamespace,
-            kind switch
-            {
-                ConfigurationKind.Queue => "IQueueConfiguration",
-                ConfigurationKind.Topic => "ITopicConfiguration",
-                _ => "ISubscriptionConfiguration"
-            });
 
     private static MemberDeclarationSyntax CreateGetSubscriberType(string subscriberType) =>
         MethodDeclaration(
