@@ -1,6 +1,6 @@
 using NetPub.Contracts.Resilience;
 
-namespace NetPub.AzureServiceBus.Tests.Resilience;
+namespace NetPub.Contracts.Tests.Resilience;
 
 public sealed class RetryPolicyTests
 {

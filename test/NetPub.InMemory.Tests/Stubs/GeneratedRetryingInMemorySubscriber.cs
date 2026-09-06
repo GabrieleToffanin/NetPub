@@ -1,6 +1,6 @@
 using NetPub.Contracts.Messaging;
 
-namespace NetPub.AzureServiceBus.Tests.Stubs;
+namespace NetPub.InMemory.Tests.Stubs;
 
 public record RetryingSampleMessage(
     string Id,

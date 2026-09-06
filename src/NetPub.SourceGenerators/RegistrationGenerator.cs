@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using NetPub.SourceGenerators.Diagnostics;
 using NetPub.SourceGenerators.Emitting;
 using NetPub.SourceGenerators.Models;
 using NetPub.SourceGenerators.Parsing;
@@ -165,10 +166,17 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
             }
         }
 
+        var inMemorySubscribers = FilterSubscribers(subscribers, ProviderKind.InMemory);
+        foreach (var diagnostic in FindDuplicateResultSubscribers(inMemorySubscribers))
+        {
+            context.ReportDiagnostic(diagnostic.ToDiagnostic());
+            hasDiagnostics = true;
+        }
+
         var inMemory = new RegistrationModel(
             ProviderKind.InMemory,
             new EquatableArray<EntityRegistration>(ImmutableArray<EntityRegistration>.Empty),
-            new EquatableArray<SubscriberRegistration>(FilterSubscribers(subscribers, ProviderKind.InMemory)),
+            new EquatableArray<SubscriberRegistration>(inMemorySubscribers),
             new EquatableArray<SubscriptionRegistration>(ImmutableArray<SubscriptionRegistration>.Empty));
         if (!inMemory.IsEmpty)
         {
@@ -181,6 +189,42 @@ public sealed class RegistrationGenerator : IIncrementalGenerator
                 ModuleEmitter.CreateTypeName(assemblyName),
                 new EquatableArray<RegistrationModel>(registrations.ToImmutable()));
     }
+
+    /// <summary>
+    /// A message carrying a result has a single caller waiting for it, so it cannot be handled by
+    /// more than one subscriber of the compilation.
+    /// </summary>
+    private static IEnumerable<DiagnosticInfo> FindDuplicateResultSubscribers(
+        ImmutableArray<SubscriberRegistration> subscribers)
+    {
+        var countsByMessageType = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var subscriber in subscribers)
+        {
+            if (!subscriber.HasResult)
+            {
+                continue;
+            }
+
+            countsByMessageType.TryGetValue(subscriber.MessageType, out var count);
+            countsByMessageType[subscriber.MessageType] = count + 1;
+        }
+
+        foreach (var subscriber in subscribers)
+        {
+            if (subscriber.HasResult && countsByMessageType[subscriber.MessageType] > 1)
+            {
+                yield return new DiagnosticInfo(
+                    DiagnosticDescriptors.DuplicateResultSubscriber,
+                    subscriber.Location,
+                    GetDisplayName(subscriber.MessageType));
+            }
+        }
+    }
+
+    private static string GetDisplayName(string fullyQualifiedName) =>
+        fullyQualifiedName.StartsWith("global::", StringComparison.Ordinal)
+            ? fullyQualifiedName.Substring("global::".Length)
+            : fullyQualifiedName;
 
     private static RegistrationModel ResolveRemoteProvider(
         ProviderKind provider,

@@ -35,10 +35,26 @@ internal static class SubscriberParser
                 declaration);
         }
 
-        if (!ProviderParser.TryResolve(symbol, messageType, out var provider))
+        var resultType = MessageParser.FindResultType(
+            context.SemanticModel.Compilation,
+            messageType as INamedTypeSymbol);
+
+        if (!ProviderParser.TryResolve(
+                symbol,
+                messageType,
+                out var provider,
+                messageHasResult: resultType is not null))
         {
             return CreateDiagnostic(
                 DiagnosticDescriptors.ProviderIsNotSupported,
+                symbol,
+                declaration);
+        }
+
+        if (resultType is not null && provider != ProviderKind.InMemory)
+        {
+            return CreateDiagnostic(
+                DiagnosticDescriptors.ResultRequiresInMemoryProvider,
                 symbol,
                 declaration);
         }
@@ -70,7 +86,8 @@ internal static class SubscriberParser
                 GetTransportKind(symbol, provider),
                 provider,
                 subscriberCount,
-                retry));
+                retry,
+                resultType is null ? null : MessageParser.ToFullyQualifiedName(resultType)));
     }
 
     private static RetryPolicyModel? ParseRetryPolicy(INamedTypeSymbol symbol)

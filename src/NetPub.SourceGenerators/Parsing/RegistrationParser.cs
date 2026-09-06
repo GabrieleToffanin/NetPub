@@ -23,7 +23,10 @@ internal static class RegistrationParser
                 model.Declaration.GetFullyQualifiedName(),
                 model.MessageType,
                 model.Transport,
-                model.Provider);
+                model.Provider,
+                model.ResultType is not null,
+                LocationInfo.CreateFrom(
+                    ((TypeDeclarationSyntax)context.TargetNode).Identifier.GetLocation()));
     }
 
     public static EntityRegistration? ParseEntityConfiguration(
@@ -57,7 +60,11 @@ internal static class RegistrationParser
         var payloadType = MessageParser.FindPayloadType(
             context.SemanticModel.Compilation,
             symbol);
+
+        // A message declaring a result never has a broker entity: only the in-memory provider can
+        // answer it.
         if (payloadType is null ||
+            MessageParser.FindResultType(context.SemanticModel.Compilation, symbol) is not null ||
             !ProviderParser.TryResolve(symbol, null, out var provider) ||
             provider == ProviderKind.InMemory)
         {

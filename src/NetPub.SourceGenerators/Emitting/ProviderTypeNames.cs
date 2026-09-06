@@ -110,6 +110,20 @@ internal sealed class ProviderTypeNames
     public NameSyntax SubscriberInterface(TypeSyntax messageType, TypeSyntax payloadType) =>
         SyntaxNames.GenericType(SubscribingNamespace, _subscriberInterface, messageType, payloadType);
 
+    /// <summary>
+    /// The subscriber interface carrying the result type of the message.
+    /// </summary>
+    public NameSyntax SubscriberInterface(
+        TypeSyntax messageType,
+        TypeSyntax payloadType,
+        TypeSyntax resultType) =>
+        SyntaxNames.GenericType(
+            SubscribingNamespace,
+            _subscriberInterface,
+            messageType,
+            payloadType,
+            resultType);
+
     public NameSyntax SubscriberConfigurationInterface() =>
         SyntaxNames.Type(SubscribingNamespace, _subscriberConfigurationInterface);
 

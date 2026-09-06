@@ -26,6 +26,20 @@ public sealed record InMemoryConfiguration
         init;
     } = ReadOnlyDictionary<Type, IDispatchableInMemorySubscription>.Empty;
 
+    /// <summary>
+    /// The single request/response registration of every message type declaring a result.
+    /// </summary>
+    internal IReadOnlyDictionary<Type, IDispatchableInMemoryRequest> RequestsByMessageType
+    {
+        get;
+        init;
+    } = ReadOnlyDictionary<Type, IDispatchableInMemoryRequest>.Empty;
+
     public bool HasSubscribersFor(Type messageType) =>
         SubscriptionsByMessageType.ContainsKey(messageType);
+
+    /// <summary>
+    /// Whether the message type is handled by a subscriber returning a result.
+    /// </summary>
+    public bool HasRequestFor(Type messageType) => RequestsByMessageType.ContainsKey(messageType);
 }

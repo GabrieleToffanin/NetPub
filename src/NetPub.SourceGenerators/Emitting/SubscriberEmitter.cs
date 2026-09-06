@@ -13,6 +13,9 @@ internal static class SubscriberEmitter
     {
         var messageType = SyntaxNames.FromDisplayString(model.MessageType);
         var payloadType = SyntaxNames.FromDisplayString(model.PayloadType);
+        var resultType = model.ResultType is null
+            ? null
+            : SyntaxNames.FromDisplayString(model.ResultType);
         var providerTypes = ProviderTypeNames.For(model.Provider);
 
         var members = new List<MemberDeclarationSyntax>
@@ -31,11 +34,14 @@ internal static class SubscriberEmitter
             MakeSubscriptionMethodDeclarationFactory.Create(
                 messageType,
                 payloadType,
-                model.Provider));
+                model.Provider,
+                resultType));
 
         var typeDeclaration = TypeDeclarationFactory.Create(
             model.Declaration,
-            providerTypes.SubscriberInterface(messageType, payloadType),
+            resultType is null
+                ? providerTypes.SubscriberInterface(messageType, payloadType)
+                : providerTypes.SubscriberInterface(messageType, payloadType, resultType),
             members.ToArray());
 
         return SourceFileFactory.Create(model.Declaration, typeDeclaration);

@@ -2,7 +2,11 @@
   <Folder Name="/test/">
     <Project Path="test/NetPub.AzureServiceBus.IntegrationTests/NetPub.AzureServiceBus.IntegrationTests.csproj" />
     <Project Path="test/NetPub.AzureServiceBus.Tests/NetPub.AzureServiceBus.Tests.csproj" />
+    <Project Path="test/NetPub.Contracts.Tests/NetPub.Contracts.Tests.csproj" />
+    <Project Path="test/NetPub.InMemory.Tests/NetPub.InMemory.Tests.csproj" />
+    <Project Path="test/NetPub.Publishing.Tests/NetPub.Publishing.Tests.csproj" />
     <Project Path="test/NetPub.RabbitMq.IntegrationTests/NetPub.RabbitMq.IntegrationTests.csproj" />
+    <Project Path="test/NetPub.SourceGenerators.Tests/NetPub.SourceGenerators.Tests.csproj" />
     <Project Path="test/NetPub.Tests.ReferencedLibrary/NetPub.Tests.ReferencedLibrary.csproj" />
   </Folder>
   <Folder Name="/src/">

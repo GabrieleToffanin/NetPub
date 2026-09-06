@@ -7,4 +7,5 @@ internal sealed record SubscriberModel(
     TransportKind Transport,
     ProviderKind Provider,
     int SubscriberCount,
-    RetryPolicyModel? Retry);
+    RetryPolicyModel? Retry,
+    string? ResultType = null);

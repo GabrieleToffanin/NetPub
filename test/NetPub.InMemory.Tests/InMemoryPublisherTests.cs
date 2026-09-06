@@ -1,12 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
-using NetPub.AzureServiceBus.IntegrationTests.Messaging;
-using NetPub.AzureServiceBus.Tests.Stubs;
+using NetPub.InMemory.Tests.Stubs;
 using NetPub.Contracts.Resilience;
-using NetPub.InMemory;
 using NetPub.InMemory.Subscribing;
 using NetPub.Publishing;
 
-namespace NetPub.AzureServiceBus.Tests;
+namespace NetPub.InMemory.Tests;
 
 public sealed class InMemoryPublisherTests
 {

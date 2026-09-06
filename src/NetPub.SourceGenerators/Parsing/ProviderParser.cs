@@ -6,8 +6,9 @@ namespace NetPub.SourceGenerators.Parsing;
 
 /// <summary>
 /// Resolves the messaging provider of a declaration: the <c>[Provider]</c> on the declaring
-/// type wins, then the one on its message type, then Azure Service Bus. A <c>[Transport(Memory)]</c>
-/// always forces the in-memory provider.
+/// type wins, then the one on its message type, then the in-memory provider when the message
+/// declares a result, then Azure Service Bus. A <c>[Transport(Memory)]</c> always forces the
+/// in-memory provider.
 /// </summary>
 internal static class ProviderParser
 {
@@ -17,7 +18,8 @@ internal static class ProviderParser
     public static bool TryResolve(
         INamedTypeSymbol declaringType,
         ITypeSymbol? messageType,
-        out ProviderKind provider)
+        out ProviderKind provider,
+        bool messageHasResult = false)
     {
         var declaredProvider = AttributeParser.GetInt32(declaringType, NetPubTypes.ProviderAttribute)
             ?? (messageType is null
@@ -26,7 +28,9 @@ internal static class ProviderParser
 
         if (declaredProvider is null)
         {
-            provider = ProviderKind.AzureServiceBus;
+            // Only the in-memory provider can carry a result back, so it is the natural default
+            // for a message declaring one: writing [Provider(InMemory)] would be pure ceremony.
+            provider = messageHasResult ? ProviderKind.InMemory : ProviderKind.AzureServiceBus;
         }
         else if (Enum.IsDefined(typeof(ProviderKind), declaredProvider.Value))
         {

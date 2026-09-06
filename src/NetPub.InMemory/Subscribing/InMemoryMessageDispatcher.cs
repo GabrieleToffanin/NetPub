@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -86,11 +87,77 @@ public sealed partial class InMemoryMessageDispatcher(
         }
     }
 
+    public async ValueTask<TResult> DispatchAsync<TMessage, TPayload, TResult>(
+        TMessage message,
+        CancellationToken cancellationToken = default)
+        where TMessage : Message<TPayload, TResult>
+    {
+        ArgumentNullException.ThrowIfNull(message);
+
+        using var activity = NetPubDiagnostics.StartProcessActivity(
+            NetPubDiagnostics.InMemorySystem,
+            typeof(TMessage).Name,
+            typeof(TMessage));
+        var startedAt = Stopwatch.GetTimestamp();
+        var succeeded = false;
+
+        try
+        {
+            await using var scope = serviceScopeFactory.CreateAsyncScope();
+            var subscriber = scope.ServiceProvider
+                .GetService<IInMemorySubscriber<TMessage, TPayload, TResult>>();
+            if (subscriber is null)
+            {
+                ThrowNoSubscriber<TMessage>();
+            }
+
+            var result = await InvokeAsync<TMessage, TPayload, TResult>(
+                    subscriber,
+                    message,
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+            succeeded = true;
+
+            return result;
+        }
+        finally
+        {
+            NetPubDiagnostics.RecordProcessed(
+                NetPubDiagnostics.InMemorySystem,
+                typeof(TMessage).Name,
+                typeof(TMessage),
+                Stopwatch.GetElapsedTime(startedAt),
+                succeeded);
+        }
+    }
+
     private ValueTask InvokeAsync<TMessage, TPayload>(
         IInMemorySubscriber<TMessage, TPayload> subscriber,
         TMessage message,
         CancellationToken cancellationToken)
         where TMessage : Message<TPayload>
+    {
+        if (_retryPolicies.Count == 0 ||
+            !_retryPolicies.TryGetValue(subscriber.GetType(), out var policy))
+        {
+            return subscriber.HandleAsync(message, cancellationToken);
+        }
+
+        return RetryExecutor.ExecuteAsync(
+            static (state, token) => state.Subscriber.HandleAsync(state.Message, token),
+            (Subscriber: subscriber, Message: message),
+            policy,
+            subscriber.GetType(),
+            _onRetry ??= OnRetry,
+            cancellationToken);
+    }
+
+    private ValueTask<TResult> InvokeAsync<TMessage, TPayload, TResult>(
+        IInMemorySubscriber<TMessage, TPayload, TResult> subscriber,
+        TMessage message,
+        CancellationToken cancellationToken)
+        where TMessage : Message<TPayload, TResult>
     {
         if (_retryPolicies.Count == 0 ||
             !_retryPolicies.TryGetValue(subscriber.GetType(), out var policy))
@@ -113,6 +180,7 @@ public sealed partial class InMemoryMessageDispatcher(
         LogRetrying(exception, subscriberType, attempts, delay);
     }
 
+    [DoesNotReturn]
     private static void ThrowNoSubscriber<TMessage>() =>
         throw new InvalidOperationException(
             $"No subscriber is registered for message type '{typeof(TMessage).FullName}'.");

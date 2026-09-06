@@ -26,6 +26,7 @@ public static class DependencyInjectionExtensions
             services.AddSingleton<IInMemoryMessageDispatcher>(static serviceProvider =>
                 serviceProvider.GetRequiredService<InMemoryMessageDispatcher>());
             services.AddPublishingProvider<InMemoryPublishingProvider>();
+            services.AddSendingProvider<InMemorySendingProvider>();
 
             foreach (var subscriber in configuration.SubscriberConfigurations)
             {

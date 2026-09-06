@@ -1,8 +1,7 @@
-using NetPub.AzureServiceBus.Tests.Stubs;
+using NetPub.Publishing.Tests.Stubs;
 using NetPub.Contracts.Messaging;
-using NetPub.Publishing;
 
-namespace NetPub.AzureServiceBus.Tests;
+namespace NetPub.Publishing.Tests;
 
 public sealed class PublisherRoutingTests
 {

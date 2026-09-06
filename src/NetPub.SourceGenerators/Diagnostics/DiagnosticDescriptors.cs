@@ -85,4 +85,20 @@ internal static class DiagnosticDescriptors
         Category,
         DiagnosticSeverity.Error,
         true);
+
+    public static readonly DiagnosticDescriptor ResultRequiresInMemoryProvider = new(
+        "NETPUB011",
+        "Messages with a result require the in-memory provider",
+        "Type '{0}' handles a message returning a result, which only the in-memory provider supports",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor DuplicateResultSubscriber = new(
+        "NETPUB012",
+        "A message with a result must have a single subscriber",
+        "Message type '{0}' returns a result, so it must be handled by exactly one subscriber",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
 }

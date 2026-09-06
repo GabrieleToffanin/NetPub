@@ -1,9 +1,9 @@
 using System.Text;
 using System.Text.Json;
-using NetPub.AzureServiceBus.Tests.Stubs;
+using NetPub.Contracts.Tests.Stubs;
 using NetPub.Contracts.Serialization;
 
-namespace NetPub.AzureServiceBus.Tests.Serialization;
+namespace NetPub.Contracts.Tests.Serialization;
 
 public sealed class MessageSerializerTests
 {

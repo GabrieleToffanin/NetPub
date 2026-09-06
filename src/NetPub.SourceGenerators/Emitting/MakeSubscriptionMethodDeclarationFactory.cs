@@ -19,7 +19,8 @@ internal static class MakeSubscriptionMethodDeclarationFactory
     public static MemberDeclarationSyntax Create(
         TypeSyntax messageType,
         TypeSyntax payloadType,
-        ProviderKind provider)
+        ProviderKind provider,
+        TypeSyntax? resultType = null)
     {
         var providerTypes = ProviderTypeNames.For(provider);
         var parameters = provider == ProviderKind.InMemory
@@ -34,6 +35,10 @@ internal static class MakeSubscriptionMethodDeclarationFactory
                     .WithType(PredefinedType(Token(SyntaxKind.IntKeyword)))
             };
 
+        var typeArguments = resultType is null
+            ? new[] { messageType, payloadType }
+            : new[] { messageType, payloadType, resultType };
+
         return MethodDeclaration(
                 providerTypes.SubscriberConfigurationInterface(),
                 Identifier("MakeSubscription"))
@@ -43,7 +48,7 @@ internal static class MakeSubscriptionMethodDeclarationFactory
             .WithParameterList(ParameterList(SeparatedList(parameters)))
             .WithExpressionBody(
                 ArrowExpressionClause(
-                    CreateFactoryInvocation(providerTypes, messageType, payloadType, parameters)))
+                    CreateFactoryInvocation(providerTypes, typeArguments, parameters)))
             .WithSemicolonToken(Token(SyntaxKind.SemicolonToken));
     }
 
@@ -56,8 +61,7 @@ internal static class MakeSubscriptionMethodDeclarationFactory
 
     private static ExpressionSyntax CreateFactoryInvocation(
         ProviderTypeNames providerTypes,
-        TypeSyntax messageType,
-        TypeSyntax payloadType,
+        TypeSyntax[] typeArguments,
         ParameterSyntax[] parameters)
     {
         var arguments = new ArgumentSyntax[parameters.Length];
@@ -72,7 +76,7 @@ internal static class MakeSubscriptionMethodDeclarationFactory
                     providerTypes.RegistrationFactory(),
                     GenericName(Identifier("Create"))
                         .WithTypeArgumentList(
-                            TypeArgumentList(SeparatedList([messageType, payloadType])))))
+                            TypeArgumentList(SeparatedList(typeArguments)))))
             .WithArgumentList(ArgumentList(SeparatedList(arguments)));
     }
 }

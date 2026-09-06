@@ -66,4 +66,6 @@ internal static class NetPubTypes
     public const string NetPubModuleAttribute = ContractsNamespace + ".NetPubModuleAttribute";
 
     public const string MessageType = ContractsNamespace + ".Message`1";
+
+    public const string MessageWithResultType = ContractsNamespace + ".Message`2";
 }
